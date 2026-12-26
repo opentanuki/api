@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentanuki.com/schemas/v1/reference.schema.json",
+  "title": "Open TANUKI reference",
+  "description": "A cited source of mathematical or computational work.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "type", "title"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/referenceId" },
+    "type": {
+      "description": "Kind of work cited, such as a journal article, preprint, or formalization, where repository cites a repository as a whole, proof a standalone written proof, certificate checkable data such as a SAT proof, and unpublished a work that is not publicly available. Any type may give a repository containing the work or its supporting files, so a Lean development hosted on GitHub is a formalization with its location under repository.",
+      "type": "string",
+      "enum": [
+        "journal-article", "conference-paper", "preprint", "book", "book-chapter",
+        "thesis", "technical-report", "repository", "software", "dataset", "proof",
+        "formalization", "certificate", "webpage", "lecture-notes", "presentation",
+        "unpublished", "other"
+      ]
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Title of the work, or for an untitled resource its project name or a short descriptive title."
+    },
+    "authors": {
+      "$ref": "#/$defs/contributors",
+      "description": "People or organizations credited as authors, in the order given by the source."
+    },
+    "editors": {
+      "$ref": "#/$defs/contributors",
+      "description": "People or organizations credited as editors, in the order given by the source."
+    },
+    "year": {
+      "type": "integer",
+      "description": "Year the cited version appeared, unnecessary when date gives the full date."
+    },
+    "date": {
+      "$ref": "common.schema.json#/$defs/date",
+      "description": "Publication or release date of the cited version."
+    },
+    "version": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Edition, release, or revision label assigned to the work, such as v5 for the fifth arXiv version."
+    },
+    "publication": {
+      "description": "Where the work appeared, giving the containing book or journal for a chapter or article.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "venue": { "$ref": "common.schema.json#/$defs/text", "description": "Name of the journal, proceedings, book, conference, or series." },
+        "publisher": { "$ref": "common.schema.json#/$defs/text", "description": "Publisher of the work." },
+        "institution": { "$ref": "common.schema.json#/$defs/text", "description": "University or institution responsible for a thesis, report, or lecture series." },
+        "volume": { "$ref": "#/$defs/label", "description": "Volume number or label." },
+        "issue": { "$ref": "#/$defs/label", "description": "Issue number or label." },
+        "pages": { "$ref": "#/$defs/label", "description": "Page or page range occupied by the work in its publication." },
+        "number": { "$ref": "#/$defs/label", "description": "Article or report number assigned by the publisher or institution." }
+      }
+    },
+    "identifiers": {
+      "description": "External identifiers keyed by system, such as doi, arxiv, isbn, or zbmath, each quoted to preserve punctuation and leading zeros.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "common.schema.json#/$defs/slug" },
+      "additionalProperties": { "$ref": "common.schema.json#/$defs/text" }
+    },
+    "url": {
+      "$ref": "common.schema.json#/$defs/url",
+      "description": "Primary web address for the cited work, preferably a link to the cited version."
+    },
+    "repository": {
+      "description": "Version-controlled project containing the work.",
+      "type": "object",
+      "required": ["url"],
+      "additionalProperties": false,
+      "properties": {
+        "url": { "$ref": "common.schema.json#/$defs/url", "description": "Web address of the repository root." },
+        "vcs": { "$ref": "common.schema.json#/$defs/slug", "description": "Version control system used by the project, such as git or mercurial." },
+        "revision": { "$ref": "common.schema.json#/$defs/text", "description": "Exact revision of the repository identifying the state of the files used, such as a full Git commit ID." },
+        "path": { "$ref": "common.schema.json#/$defs/text", "description": "File or directory containing the work, relative to the repository root, omitted when citing the entire project." }
+      }
+    },
+    "formalization": {
+      "description": "Proof assistant used to express the formal mathematics.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assistant"],
+      "properties": {
+        "assistant": { "$ref": "common.schema.json#/$defs/text", "description": "Name of the proof assistant, such as Lean, Rocq, or Isabelle." },
+        "version": { "$ref": "common.schema.json#/$defs/text", "description": "Version of the proof assistant used by the cited development." }
+      }
+    },
+    "artifact": {
+      "description": "A downloadable file associated with the work, such as a proof certificate or a dataset archive.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "url": { "$ref": "common.schema.json#/$defs/url", "description": "Direct download address of the file." },
+        "format": { "$ref": "common.schema.json#/$defs/text", "description": "File format, including compression when applicable." },
+        "sha256": { "type": "string", "pattern": "^[A-Fa-f0-9]{64}$(?![\\s\\S])", "description": "SHA-256 checksum of the downloaded file before unpacking." }
+      }
+    },
+    "related_references": {
+      "$ref": "common.schema.json#/$defs/references",
+      "description": "Identifiers of related works, such as a preprint and its published version or a paper and its formalization."
+    },
+    "links": { "$ref": "common.schema.json#/$defs/links", "description": "Additional resources labeled by purpose, such as a PDF or proof documentation." },
+    "accessed": { "$ref": "common.schema.json#/$defs/date", "description": "Date on which the online material was consulted." },
+    "license": { "$ref": "common.schema.json#/$defs/text", "description": "License stated by the source, as an SPDX identifier when available." },
+    "notes": { "$ref": "common.schema.json#/$defs/text", "description": "Additional details needed to identify the work or explain its relevance." },
+    "contributors": { "$ref": "common.schema.json#/$defs/catalogueContributors" },
+    "lifecycle": {
+      "$ref": "common.schema.json#/$defs/lifecycle",
+      "properties": { "replaced_by": {"$ref": "common.schema.json#/$defs/referenceId"} }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "repository" } } },
+      "then": { "required": ["repository"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "formalization" } } },
+      "then": { "required": ["formalization"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "webpage" } } },
+      "then": { "required": ["url"] }
+    },
+    {
+      "if": { "properties": { "type": { "enum": ["journal-article", "conference-paper", "book-chapter"] } } },
+      "then": {
+        "anyOf": [
+          { "required": ["identifiers"] },
+          { "required": ["url"] },
+          { "required": ["publication"], "properties": { "publication": { "required": ["venue"] } } }
+        ]
+      }
+    },
+    {
+      "if": { "properties": { "type": { "enum": ["formalization", "software", "certificate", "dataset"] } } },
+      "then": {
+        "anyOf": [
+          { "required": ["repository"] },
+          { "required": ["url"] },
+          { "required": ["identifiers"] },
+          { "required": ["artifact"] }
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "label": { "anyOf": [{ "type": "integer" }, { "$ref": "common.schema.json#/$defs/text" }] },
+    "contributors": { "$ref": "common.schema.json#/$defs/contributors" },
+    "contributor": { "$ref": "common.schema.json#/$defs/contributor" }
+  }
+}

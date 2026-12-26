@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentanuki.com/schemas/v1/algorithm.schema.json",
+  "title": "Open TANUKI algorithm",
+  "description": "A mathematical procedure for evaluating one map, which several circuits and software implementations can realize.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "slug", "summary", "map", "definition", "evidence"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/algorithmId" },
+    "name": { "$ref": "common.schema.json#/$defs/text", "description": "Canonical name of the algorithm." },
+    "slug": { "$ref": "common.schema.json#/$defs/slug", "description": "Name used in the URL of the algorithm page." },
+    "summary": { "$ref": "common.schema.json#/$defs/text", "description": "Brief explanation of what the algorithm computes and the main idea behind it." },
+    "map": { "$ref": "common.schema.json#/$defs/mapId", "description": "Identifier of the map computed by this algorithm." },
+    "aliases": { "$ref": "common.schema.json#/$defs/textList", "description": "Other names for this algorithm." },
+    "tags": { "$ref": "common.schema.json#/$defs/tags", "description": "Keywords describing the subject or techniques used by the algorithm." },
+    "domain": {
+      "$ref": "common.schema.json#/$defs/domainId",
+      "description": "Ring, field, family, or class to which the algorithm restricts the base scalars, which the map and remaining conditions determine when omitted."
+    },
+    "parameters": {
+      "$ref": "common.schema.json#/$defs/parameterValues",
+      "description": "Values fixed for parameters of the map, such as size 3 for an algorithm that multiplies 3-by-3 matrices."
+    },
+    "options": {
+      "$ref": "common.schema.json#/$defs/parameters",
+      "description": "Declarations of choices that change how the algorithm evaluates the map, such as the size at which recursion stops, with particular values fixed by individual costs, circuits, or implementations."
+    },
+    "assumptions": {
+      "$ref": "common.schema.json#/$defs/assumptions",
+      "description": "Additional conditions required for the algorithm to work, such as invertibility of 2 when a step divides by 2."
+    },
+    "basis": {
+      "description": "Coordinate conventions required by the algorithm, with any conversion needed from other coordinates, where inputs or outputs left out follow the map's basis.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "inputs": {
+          "description": "One ordered list of basis labels for each input, in the map's input order, where two inputs may share a basis.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "common.schema.json#/$defs/basis" }
+        },
+        "output": { "$ref": "common.schema.json#/$defs/basis", "description": "Ordered basis labels for the output coordinates." },
+        "description": {
+          "$ref": "common.schema.json#/$defs/text",
+          "description": "Basis conventions, changes of coordinates, or a rule for generating the basis when the dimension varies."
+        }
+      }
+    },
+    "definition": {
+      "description": "The procedure, specified in words, by a formula, in a file, or by a combination of these, in enough detail to determine how each output is computed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "anyOf": [{ "required": ["description"] }, { "required": ["expression"] }, { "required": ["file"] }],
+      "dependentRequired": { "format": ["file"] },
+      "properties": {
+        "type": {
+          "description": "Primary representation of the procedure: formula for a closed formula, tensor-decomposition for a decomposition of the map's tensor, matrix-factorization for a factorization of its matrix, recurrence for a rule reducing to smaller instances, pseudocode for step-by-step instructions, generator for a program that produces the procedure for given parameters, composition for a combination of other algorithms, and other for any other form.",
+          "enum": ["formula", "tensor-decomposition", "matrix-factorization", "recurrence", "pseudocode", "generator", "composition", "other"]
+        },
+        "description": {
+          "$ref": "common.schema.json#/$defs/text",
+          "description": "Steps of the construction in Markdown and LaTeX, including base cases and any choices needed to reproduce it."
+        },
+        "expression": { "$ref": "common.schema.json#/$defs/text", "description": "Mathematical formula in LaTeX without math delimiters." },
+        "file": { "$ref": "common.schema.json#/$defs/relativePath", "description": "Path from the algorithm directory to a file specifying the construction, such as a tensor decomposition or generator." },
+        "format": { "$ref": "common.schema.json#/$defs/text", "description": "Format of the referenced file, including a version if needed to interpret its contents." },
+        "coefficient_ring": { "$ref": "common.schema.json#/$defs/domainId", "description": "Domain containing the coefficients as written, before they are interpreted in the base ring, such as the integers for integer structure constants." }
+      }
+    },
+    "costs": {
+      "description": "Costs that this procedure incurs under specified models and measures, with any cost that depends on a particular circuit recorded on that circuit.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/cost" }
+    },
+    "evidence": {
+      "$ref": "common.schema.json#/$defs/evidence",
+      "description": "Sources introducing the construction and arguments for its correctness."
+    },
+    "review": {
+      "$ref": "common.schema.json#/$defs/reviewStatus",
+      "default": "unreviewed",
+      "description": "Catalogue review of the construction and its evidence, unreviewed when omitted."
+    },
+    "relationships": {
+      "description": "Directed relationships from this algorithm to others, including subroutines it uses and procedures from which it was derived.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "algorithm"],
+        "properties": {
+          "type": { "$ref": "common.schema.json#/$defs/slug", "description": "Relation read from this algorithm to the target, such as uses, derived-from, or specialization-of." },
+          "algorithm": { "$ref": "common.schema.json#/$defs/algorithmId", "description": "Identifier of the target algorithm." },
+          "bindings": { "$ref": "common.schema.json#/$defs/bindings", "description": "Substitution for the parameters of the related record, expressed in terms of this record." },
+          "description": { "$ref": "common.schema.json#/$defs/text", "description": "How the algorithms are related, including any substitutions or changes to the procedure." },
+          "assumptions": { "$ref": "common.schema.json#/$defs/assumptions" },
+          "references": { "$ref": "common.schema.json#/$defs/references" }
+        }
+      }
+    },
+    "dependencies": { "$ref": "common.schema.json#/$defs/resultIds", "description": "Mathematical results used in the construction or its correctness proof." },
+    "references": { "$ref": "common.schema.json#/$defs/references", "description": "Additional literature on the algorithm." },
+    "links": { "$ref": "common.schema.json#/$defs/links" },
+    "notes": { "$ref": "common.schema.json#/$defs/text", "description": "Historical context, qualifications, or other remarks about the algorithm." },
+    "featured_implementations": {
+      "description": "Implementations to list on the algorithm page, in display order.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/implementationId" }
+    },
+    "contributors": { "$ref": "common.schema.json#/$defs/catalogueContributors" },
+    "lifecycle": {
+      "$ref": "common.schema.json#/$defs/lifecycle",
+      "properties": { "replaced_by": {"$ref": "common.schema.json#/$defs/algorithmId"} }
+    }
+  },
+  "$defs": {}
+}

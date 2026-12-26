@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentanuki.com/schemas/v1/object.schema.json",
+  "title": "Open TANUKI mathematical object",
+  "description": "A named mathematical construction, such as the quaternions, together with the parameters it admits.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "slug", "summary", "tags", "construction", "parameters"],
+  "properties": {
+    "id": {"$ref": "common.schema.json#/$defs/objectId"},
+    "name": {"$ref": "common.schema.json#/$defs/text", "description": "Canonical name of the mathematical object."},
+    "slug": {"$ref": "common.schema.json#/$defs/slug", "description": "Name used in the URL of the object page."},
+    "summary": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Brief mathematical description of the object."
+    },
+    "symbol": {"$ref": "common.schema.json#/$defs/text", "description": "Conventional notation for the object in LaTeX without math delimiters."},
+    "aliases": {"$ref": "common.schema.json#/$defs/textList", "description": "Other names for this object."},
+    "tags": {"$ref": "common.schema.json#/$defs/tags"},
+    "structure": {
+      "description": "Kind of algebraic structure the record defines, which fixes the vocabulary of its properties and how its maps are formed: an algebra over a base ring (the default), a set with one operation (magma, semigroup, monoid, group, quasigroup, loop, quandle, rack), a ring or field, a field extension, an affine algebraic group (a Lie group given by polynomial equations over a base ring), or a representation (a module of a group or Lie algebra with a fixed basis, such as the irreducible representations of SO(3)).",
+      "enum": ["algebra", "magma", "semigroup", "monoid", "group", "quasigroup", "loop", "quandle", "rack", "ring", "field", "field-extension", "algebraic-group", "representation"],
+      "default": "algebra"
+    },
+    "families": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "common.schema.json#/$defs/familyId"},
+      "description": "Families the object belongs to, naming the most specific ones, since membership in a family implies membership in its parent families."
+    },
+    "construction": {
+      "description": "How to construct the object for each permitted choice of parameters, given here, in a separate file, or both.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "anyOf": [{"required": ["definition"]}, {"required": ["file"]}],
+      "properties": {
+        "type": {
+          "$ref": "common.schema.json#/$defs/slug",
+          "description": "Method used to define the object, such as generators-and-relations."
+        },
+        "definition": {
+          "$ref": "common.schema.json#/$defs/text",
+          "description": "Mathematical rule and conventions, optionally in Markdown with LaTeX."
+        },
+        "file": {
+          "$ref": "common.schema.json#/$defs/relativePath",
+          "description": "Path from the object directory to the file defining the construction, such as article.md."
+        },
+        "coefficient_ring": { "$ref": "common.schema.json#/$defs/domainId", "description": "Domain containing the coefficients as written, before they are interpreted in the base ring, such as the integers for integer structure constants." }
+      }
+    },
+    "parameters": {
+      "$ref": "common.schema.json#/$defs/parameters",
+      "description": "Parameters specifying the construction, as an empty mapping when the construction has none."
+    },
+    "base_ring": { "$ref": "common.schema.json#/$defs/identifier", "description": "Name of the declared scalar parameter over which the object is defined, required when any parameter has a scalar type, and fixed by a featured specialization that gives a domain." },
+    "dimension": {"$ref": "common.schema.json#/$defs/dimension"},
+    "order": {"$ref": "common.schema.json#/$defs/dimension", "description": "Number of elements of a finite structure as a function of the parameters, for a structure with one operation, a finite ring, or a finite field; omitted when the structure is infinite."},
+    "characters": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Irreducible complex characters of a finite group, one entry for each case of the parameters: the number of conjugacy classes, which equals the number of irreducible characters, and the character degrees with their multiplicities. A family without closed forms describes its characters in words and lists the values for some members.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "anyOf": [{"required": ["class_number", "degrees"]}, {"required": ["description", "values"]}],
+        "properties": {
+          "assumptions": {"$ref": "common.schema.json#/$defs/assumptions", "description": "Conditions on the parameters under which the entry holds; when omitted, it holds for every admissible choice."},
+          "class_number": {"$ref": "common.schema.json#/$defs/dimension", "description": "Number of conjugacy classes, as a function of the parameters."},
+          "degrees": {"$ref": "#/$defs/characterDegrees"},
+          "description": {"$ref": "common.schema.json#/$defs/text", "description": "How the characters are parametrized, for a family whose degrees have no closed form, such as the partitions of n for the symmetric group."},
+          "values": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Class numbers and character degrees of particular members of the family.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["parameters", "class_number", "degrees"],
+              "properties": {
+                "parameters": {"$ref": "common.schema.json#/$defs/parameterValues", "description": "Values of the parameters that pick out the member."},
+                "class_number": {"type": "integer", "minimum": 1, "description": "Number of conjugacy classes of the member."},
+                "degrees": {"$ref": "#/$defs/characterDegrees"}
+              }
+            }
+          },
+          "references": {"$ref": "common.schema.json#/$defs/references", "description": "Sources of the character data, such as the ATLAS or a character table library."},
+          "proof": {"$ref": "common.schema.json#/$defs/proof"}
+        }
+      }
+    },
+    "basis": {"$ref": "common.schema.json#/$defs/basis"},
+    "properties": {"$ref": "common.schema.json#/$defs/properties"},
+    "relationships": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "object"],
+        "properties": {
+          "type": {
+            "$ref": "common.schema.json#/$defs/slug",
+            "description": "Relation from this object to the target, such as subalgebra-of. The relation algebra-of states that this record is the algebra R[S] of the structure S (its group, loop, quasigroup, magma, semigroup, monoid, quandle, or rack algebra), lie-algebra-of that this record is the Lie algebra of the algebraic group, and representation-of that this record is a representation of the group, algebraic group, or Lie algebra; the website shows both directions of every relationship."
+          },
+          "object": {"$ref": "common.schema.json#/$defs/objectId", "description": "Identifier of the target object."},
+          "bindings": { "$ref": "common.schema.json#/$defs/bindings", "description": "Substitution for the parameters of the related record, expressed in terms of this record." },
+          "proof": {
+            "description": "Node of a proof graph whose Lean theorem proves the relationship, such as an isomorphism between the Lie algebra of a group and this record.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["graph", "node"],
+            "properties": {
+              "graph": {"$ref": "common.schema.json#/$defs/slug", "description": "Slug of the proof graph."},
+              "node": {"$ref": "common.schema.json#/$defs/slug", "description": "Identifier of the node in the graph's manifest."}
+            }
+          },
+          "assumptions": {"$ref": "common.schema.json#/$defs/assumptions"},
+          "description": {
+            "$ref": "common.schema.json#/$defs/text",
+            "description": "How the two objects are related, including any choices of parameters."
+          },
+          "references": { "$ref": "common.schema.json#/$defs/references" }
+        }
+      },
+      "description": "Mathematical relationships from this object to other objects."
+    },
+    "references": {"$ref": "common.schema.json#/$defs/references"},
+    "links": {"$ref": "common.schema.json#/$defs/links"},
+    "complexity_assessment": {
+      "$ref": "common.schema.json#/$defs/complexityAssessment",
+      "description": "Overall judgment of progress on the object's complexity questions, shown on its overview page with any scope restriction, and omitted until the evidence has been assessed."
+    },
+    "specialized_assessments": { "$ref": "common.schema.json#/$defs/specializedAssessments" },
+    "literature_searches": {
+      "$ref": "common.schema.json#/$defs/literatureSearches",
+      "description": "Searches for complexity results about the object. Without accepted results, a search with no restriction to particular measures that found nothing makes the object show as nothing known."
+    },
+    "featured_software": {
+      "description": "Software to highlight on this page, in display order. Each project must already be linked through its supported operations or implementations.",
+      "type": "array", "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/softwareId" }
+    },
+    "featured_specializations": {
+      "$ref": "common.schema.json#/$defs/featuredSpecializations",
+      "description": "Special cases to highlight on the object page, in display order, such as fixing n = 3 in R[x]/(x^n) to select R[x]/(x^3) over every admissible base ring R."
+    },
+    "featured_maps": {
+      "type": "array",
+      "description": "Maps to list on the object's overview page, in display order, chosen from the maps that use this object.",
+      "uniqueItems": true,
+      "items": {"$ref": "common.schema.json#/$defs/mapId"}
+    },
+    "formalization": {
+      "$ref": "common.schema.json#/$defs/leanDefinition",
+      "description": "The Lean definition of the algebra in a formalization."
+    },
+    "contributors": { "$ref": "common.schema.json#/$defs/catalogueContributors" },
+    "lifecycle": {
+      "$ref": "common.schema.json#/$defs/lifecycle",
+      "properties": { "replaced_by": {"$ref": "common.schema.json#/$defs/objectId"} }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["featured_specializations"],
+        "properties": { "featured_specializations": {"contains": {"required": ["domain"]}} }
+      },
+      "then": { "required": ["base_ring"] }
+    },
+    {
+      "if": {
+        "required": ["literature_searches"],
+        "properties": { "literature_searches": {"contains": {"required": ["domain"]}} }
+      },
+      "then": { "required": ["base_ring"] }
+    },
+    {
+      "if": { "required": ["base_ring"] },
+      "then": { "properties": {"parameters": {"minProperties": 1}} }
+    },
+    {
+      "if": {
+        "properties": {
+          "parameters": {
+            "not": {
+              "additionalProperties": {
+                "not": {
+                  "properties": {
+                    "type": { "$ref": "common.schema.json#/$defs/scalarType" }
+                  },
+                  "required": ["type"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": { "required": ["base_ring"] }
+    }
+  ],
+  "$defs": {
+    "characterDegrees": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Distinct character degrees in increasing order, each with the number of irreducible characters of that degree.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["degree", "multiplicity"],
+        "properties": {
+          "degree": {"$ref": "common.schema.json#/$defs/dimension", "description": "Degree of the characters, the dimension of their representations."},
+          "multiplicity": {"$ref": "common.schema.json#/$defs/dimension", "description": "Number of irreducible characters of this degree."}
+        }
+      }
+    }
+  }
+}

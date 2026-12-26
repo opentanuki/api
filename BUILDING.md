@@ -5,6 +5,35 @@ after accepted changes, even several times a day. No catalogue tags or
 scheduled releases are required. A kernel build, a new measurement and a
 mathematical contribution can each update the API independently.
 
+## Local build
+
+Use Python 3.11 or later on a POSIX host with sibling checkouts of
+`database`, `proof-graphs` and optionally `kernels`. Only use trusted
+checkouts. The generator runs the database's own linter and circuit parser.
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m generator --kernels ../kernels
+TANUKI_V1=public/v1 python -m unittest discover -v
+python -m generator.serve --port 8000
+```
+
+Open `http://127.0.0.1:8000/v1/manifest.json`. To build without a native
+registry, omit `--kernels`. Candidate lists will be empty. No binaries are
+required to publish the catalogue. Use `--database` and `--proof-graphs` to
+override input locations. For extracted archives, provide the full commit
+IDs with `--database-revision`, `--proof-graphs-revision`,
+`--kernels-revision` or `--api-revision` as applicable. The operator must
+verify the archive provenance. Git checkouts must be clean.
+
+Use the same `--output` (default `public/v1`) for successive runs. The
+generator owns this symlink and its adjacent build directories. Preserve
+them between runs. For a static host, copy the *contents* of the resolved
+directory to `/v1/` and configure the HTTP headers in the specification.
+The build never deploys files or publishes a library.
+
 ## Inputs
 
 Pin the database, proof graphs, API generator and available kernel registry
@@ -42,7 +71,22 @@ an external formalization at the revision that its reference names, such as
 definitions, descriptions, census files, and benchmark measurements are
 published as they are.
 
+Only use a proof-graphs revision whose Lean checks have passed. The builder
+resolves property nodes in its manifests and reads per-target outcomes in
+the database. It does not run Lean. Supply `--attestations receipts.json`
+for separately checked theorem and external property claims. Each reviewed
+receipt in the JSON array names `target`, `reference`, `revision` (full commit),
+`declaration`, `outcome` (`passed`) and a nonempty `correspondence`. Omit claims
+without matching evidence.
+
 ## Building lookup files
+
+The source schemas in `schemas/` were copied under MIT from database commit
+`b5365ea643606da1aa700795d75561ffc129751e`. They are frozen inputs to v1.
+`generator/schemas.py` adds the API metadata and generated document schemas,
+assigns public schema IDs and validates responses before publication. Change
+the translation code when a source schema changes. Keep v1 wire names stable.
+
 
 Generate the index and object operations from the selected records. Keep
 the parameter bindings on each input and output. Build the map summaries
@@ -82,6 +126,20 @@ independently distributed trusted key for `key_id`. Reject unknown keys,
 duplicate JSON keys, mismatched digests and unapproved download locations.
 Restrict redirects to trusted HTTPS asset hosts. Test key rotation before
 removing a trusted key.
+
+Pass `--trust trust.json` with `keys` mapping stable key IDs to Base64
+Ed25519 public keys and `revocations` containing `keys` and `artifacts`
+arrays. Keep IDs unique across rotations. Revocations are cumulative.
+The builder drops revoked artifacts and their measurements. Clients also
+check cached libraries against the last trusted policy.
+
+Pass `--inventory inventory.json` with arrays `artifacts` and `reports`.
+For each artifact give `envelope` and `file`, a relative path to the
+downloaded binary to verify. For each normalized report give `file` and
+`sha256`. Its contents are an array of performance rows matching the API.
+The inventory is a trusted build input. Keep binaries, reports and signing
+keys outside the published directory. Absent reports produce empty
+measurement lists.
 
 ## Preparing measurements
 

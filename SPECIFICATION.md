@@ -65,6 +65,9 @@ establish that a mathematical value is unknown.
 | Path | Contents |
 |---|---|
 | `manifest.json` | Current update, source commits, counts and snapshot location. |
+| `index/collections.json` | Collection names and paths to their indexes. |
+| `index/{collection}.json` | Slugs, aliases and identifiers for one collection, such as `index/maps.json`. |
+| `schemas/{name}.schema.json` | JSON Schema 2020-12 for one v1 document type. |
 | `index.json` | Identifiers, names, slugs, and aliases, by collection. |
 | `domains.json` | Domains of scalars, keyed by identifier. |
 | `models.json` | Models of computation, keyed by identifier and then by version. |
@@ -92,6 +95,23 @@ establish that a mathematical value is unknown.
 | `changes.json` | Updates in the last 90 days, newest first. |
 | `changes/{update}.json` | Records and map indexes affected by one update. |
 | `snapshots/{update}/catalogue.json.gz` | Compressed copy of one consistent catalogue state. |
+
+### HTTP and schemas
+
+Clients can start with a single collection index. It uses the same keys
+as the combined index, restricted to one collection. Send a cached ETag
+in `If-None-Match` when available. On HTTP 304 reuse the cached body.
+Public hosts should allow cross-origin GET and HEAD without credentials,
+expose ETag and allow `If-None-Match` in preflight requests. On hosts with
+no validators, compare manifest update IDs after cache revalidation.
+
+Record schemas use the singular collection name, such as `map`. Retired
+records use `retired`. A series of model or measure versions uses `models`
+or `measures`. The map files use `bounds`, `candidates` and `performance`.
+Artifact envelopes use `envelope` and their decoded contents use `descriptor`.
+`index/collections.json` uses `directory`, other indexes use `index`.
+An individual change uses `change`, the compressed snapshot uses `snapshot`
+after decompression, and other JSON tables use their filename stem.
 
 ## Rolling updates
 
@@ -150,6 +170,9 @@ The manifest describes the latest successful publication.
 | `kernels_revision` | Commit of the kernel registry, or `null` before native support is published. |
 | `native_index` | Digest of the selected artifact and measurement inventory, or `null` if absent. |
 | `publication_policy` | `lean-verified` for mathematical claims. |
+| `signing_keys` | Active key IDs. Trust comes from the client key store. |
+| `revocations` | Cumulative arrays `keys` and `artifacts` of revoked IDs and digests. |
+| `trust_revision`, `attestations_revision` | Digests of the build policy and reviewed proof receipts. |
 | `statistics` | Numbers of current and of retired identifiers in each collection. |
 | `snapshot` | Relative `url`, compressed `size_bytes` and lowercase `sha256` of the current snapshot. |
 
@@ -165,6 +188,9 @@ finds this value and its proof by reading these files in order.
 
 | File | What to read |
 |---|---|
+| `index/collections.json` | Collection names and paths to their indexes. |
+| `index/{collection}.json` | Slugs, aliases and identifiers for one collection, such as `index/maps.json`. |
+| `schemas/{name}.schema.json` | JSON Schema 2020-12 for one v1 document type. |
 | `index.json` | `objects.quaternions` gives `O000004`, and the entry for `real-numbers` in `domains` gives `D000001`. |
 | `objects/O000004.json` | `_meta.operations.multiplication` lists the product map `M000001`. |
 | `maps/M000001.json` | `_meta.results` includes the exact rank 8 over `D000001` under the model `MOD000001` and the measure `MEAS000001`, both at version 1. |
@@ -179,6 +205,9 @@ order.
 
 | File | What to read |
 |---|---|
+| `index/collections.json` | Collection names and paths to their indexes. |
+| `index/{collection}.json` | Slugs, aliases and identifiers for one collection, such as `index/maps.json`. |
+| `schemas/{name}.schema.json` | JSON Schema 2020-12 for one v1 document type. |
 | `index.json` | `objects.elementary-abelian-groups` gives `O000704`, and the entry for `finite-field-2` in `domains` gives `D000003`. |
 | `objects/O000704.json` | `_meta.incoming` lists `O000009`, the group algebras of the elementary abelian 2-groups, with the type `algebra-of`. |
 | `objects/O000009.json` | `_meta.operations.multiplication` lists the product map `M000015`, the dyadic convolution. |
@@ -234,7 +263,7 @@ following.
 | Object | `maps` lists the maps that use the object, `operations` groups its defining operations by name, and `incoming` lists the relationships that other objects state about it. |
 | Map | `arity` counts the independent inputs, `objects` lists the associated objects, `results` holds the result summaries, `problems` maps problem identifiers to their records, and `algorithms`, `circuits`, `implementations`, `kernels`, `software`, and `benchmarks` list the records for the map. |
 | Algorithm | `circuits` and `implementations` list the realizations of the procedure. |
-| Circuit | `program` holds the decoded straight-line program when it is stored in a separate file. | `implementations` lists the code that evaluates it.
+| Circuit | `program` holds the decoded straight-line program when it is stored in a separate file. `implementations` lists the code that evaluates it. |
 | Implementation | `kernels` and `benchmarks` list routines and comparisons. |
 | Kernel | `artifacts` lists available library digests. |
 | Question | `theorems` lists published answers. |
@@ -323,6 +352,32 @@ The smaller `maps/{id}/bounds.json` contains `map` (ID), `revision` (map
 revision) and `results` (the same array as `_meta.results`). Each summary
 also carries the result's `revision`. Follow the result ID for evidence.
 
+### Instances and intervals
+
+`instance` identifies a map with fixed parameters in result summaries,
+kernel candidates, measurements and intervals. The map ID alone represents
+no fixed parameters. For integer values with ASCII letter names append
+`__`, the name and its decimal value in sorted name order, as in
+`M000013__n4`. Otherwise append `__x-` and the SHA-256 of compact UTF-8
+JSON with sorted keys. Use the supplied key and parameters together.
+The scalar domain is a separate part of the lookup, so the same size
+can be compared over multiple fields. A general result can contribute to
+a more specific interval.
+
+`vocabulary.json` gives direct type implications in `implies`.
+`domains.json` includes each domain's characteristic when known,
+the implied types in `_meta.facts` and the domain IDs that apply in
+`_meta.belongs_to`. For example, the field of four elements belongs to
+the class of fields of characteristic two.
+
+`bounds.json` gives `intervals` for recorded integer instances with a
+single scalar parameter. Each row gives the instance, parameters, domain,
+model, measure, applicable constraints, `lower`, `upper`, `exact`,
+`lower_results`, `upper_results` and `conflict`. A conflicting interval
+must be reported to the caller. These summaries use only comparable
+numeric claims with decidable hypotheses. Consult `results` for symbolic,
+conditional and asymptotic claims and for other parameter values.
+
 ### Algorithms and executable code
 
 Follow a circuit's `algorithm` to its `map`. Implementations can refer to
@@ -375,7 +430,10 @@ behavior and any restrictions on inputs.
 
 #### Selecting a kernel in Python
 
-The proposed `opentanuki` interface returns a callable. Selection can wait
+The proposed `opentanuki` interface returns a callable. Omitting
+`strategy` selects `default`. A sole compatible implementation can be
+selected directly. If several remain without a designated default, ask
+for a choice. Selection can wait
 until the first call reveals the precision and batch dimensions. With
 `dtype` and `batch_size` supplied, `prepare()` can cache the library before
 timing starts.
@@ -445,6 +503,12 @@ the signed descriptor. Download only from approved HTTPS locations, check
 size and SHA-256 before loading, then install atomically in a private cache
 keyed by digest. Check the loaded library's ABI and native CPU support
 before calling the routine. Reject failed checks.
+
+On every manifest refresh persist both revocation lists, evict affected
+selections and reject any library signed by a revoked key or matching a
+revoked digest. Rotating keys requires distributing the replacement public
+key to clients before using it. A manifest cannot grant trust to a new key.
+An offline client can enforce only the revocations it has already received.
 
 Recheck cached bytes and trust before loading. Offline calls can reuse a
 cached selection and verified library. Report the cached update ID and fail

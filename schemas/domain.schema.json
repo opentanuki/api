@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentanuki.com/schemas/v1/domain.schema.json",
+  "title": "Open TANUKI scalar domain",
+  "description": "A ring or field of scalars, a parameterized family, or a class defined by mathematical conditions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "slug", "summary", "kind", "type", "definition"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/domainId" },
+    "name": { "$ref": "common.schema.json#/$defs/text", "description": "Canonical name of the scalar domain." },
+    "slug": { "$ref": "common.schema.json#/$defs/slug", "description": "Name used in the URL of the domain page." },
+    "summary": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Brief description of the scalars covered by this domain."
+    },
+    "kind": {
+      "description": "Kind of domain: individual for a single ring or field, family when parameters select a member, and class when the definition gives conditions for membership.",
+      "enum": ["individual", "family", "class"]
+    },
+    "type": { "$ref": "common.schema.json#/$defs/scalarType", "description": "Kind of ring or field described by this domain, which for a family or class is the kind of every member." },
+    "definition": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Mathematical definition of the structure, the rule constructing a member from the parameters, or the conditions a structure must satisfy to belong to the class."
+    },
+    "symbol": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Conventional notation for the domain in LaTeX without math delimiters."
+    },
+    "aliases": { "$ref": "common.schema.json#/$defs/textList", "description": "Other names for the domain." },
+    "parameters": {
+      "$ref": "common.schema.json#/$defs/parameters",
+      "description": "Parameters that select a member of a family, such as a prime p and a positive integer n for the finite field of order p^n, where a family needs at least one and individuals and classes have none."
+    },
+    "characteristic": {
+      "description": "Least positive integer c for which the sum of c copies of the identity is zero, or 0 if there is none, where a family may give an expression in its parameters, and omitted when no common value or rule is known.",
+      "oneOf": [
+        { "type": "integer", "minimum": 0 },
+        { "$ref": "#/$defs/expression" }
+      ]
+    },
+    "cardinality": {
+      "description": "Number of elements: a positive integer, an expression for a finite family, or an infinite cardinal such as {infinite: continuum}.",
+      "oneOf": [
+        { "type": "integer", "minimum": 1 },
+        { "$ref": "#/$defs/expression" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["infinite"],
+          "properties": {
+            "infinite": { "$ref": "common.schema.json#/$defs/text", "description": "Name of the infinite cardinal, such as countably-infinite or continuum." },
+            "latex": { "$ref": "common.schema.json#/$defs/text", "description": "LaTeX notation for the infinite cardinal." }
+          }
+        }
+      ]
+    },
+    "modulus": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "For an individual finite field of prime-power order p^n with n at least 2, the monic irreducible polynomial g of degree n over the prime field, written in x with integer coefficients from 0 to p - 1, such as 'x^3 + x + 1', so that the field is the prime field's polynomials in x modulo g. Circuits over the field write their constants as polynomials in the class of x."
+    },
+    "tags": { "$ref": "common.schema.json#/$defs/tags" },
+    "properties": { "$ref": "common.schema.json#/$defs/properties" },
+    "relationships": {
+      "description": "Directed relations from this domain to other domains, such as being a subfield of another field.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "domain"],
+        "properties": {
+          "type": {
+            "$ref": "common.schema.json#/$defs/slug",
+            "description": "Relation read from this domain to the target, such as subfield-of or isomorphic-to."
+          },
+          "domain": {
+            "$ref": "common.schema.json#/$defs/domainId",
+            "description": "Identifier of the target domain."
+          },
+          "bindings": { "$ref": "common.schema.json#/$defs/bindings", "description": "Substitution for the parameters of the related record, expressed in terms of this record." },
+          "description": {
+            "$ref": "common.schema.json#/$defs/text",
+            "description": "How the structures are related, including any chosen embedding or correspondence between parameters."
+          },
+          "assumptions": { "$ref": "common.schema.json#/$defs/assumptions" },
+          "references": { "$ref": "common.schema.json#/$defs/references" }
+        }
+      }
+    },
+    "references": { "$ref": "common.schema.json#/$defs/references" },
+    "links": { "$ref": "common.schema.json#/$defs/links" },
+    "contributors": { "$ref": "common.schema.json#/$defs/catalogueContributors" },
+    "lifecycle": {
+      "$ref": "common.schema.json#/$defs/lifecycle",
+      "properties": { "replaced_by": {"$ref": "common.schema.json#/$defs/domainId"} }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "family" } } },
+      "then": { "required": ["parameters"], "properties": { "parameters": { "minProperties": 1 } } },
+      "else": { "properties": { "parameters": { "maxProperties": 0 }, "characteristic": { "type": "integer" } } }
+    },
+    {
+      "if": { "properties": {"type": {"enum": ["field", "finite-field"]}}, "required": ["type"] },
+      "then": { "properties": { "characteristic": { "not": { "const": 1 } }, "cardinality": { "not": { "const": 1 } } } }
+    },
+    {
+      "if": { "properties": {"type": {"enum": ["finite-field"]}}, "required": ["type"] },
+      "then": {
+        "properties": {
+          "characteristic": { "not": {"const": 0} },
+          "cardinality": { "not": {"type": "object", "required": ["infinite"]} }
+        }
+      }
+    }
+  ],
+  "$defs": { "expression": {"$ref": "common.schema.json#/$defs/expression"} }
+}

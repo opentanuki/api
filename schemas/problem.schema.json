@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentanuki.com/schemas/v1/problem.schema.json",
+  "title": "Open TANUKI computational problem",
+  "description": "One question about the complexity of a map under specified rules, identified by a name, a statement, or both, which can be recorded before any results are known; bounds, exact values, and proofs belong in result records.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "map", "model", "measure", "objective"],
+  "anyOf": [{ "required": ["name"] }, { "required": ["statement"] }],
+  "allOf": [
+    {
+      "if": { "properties": { "objective": { "const": "feasibility" } } },
+      "then": { "anyOf": [{ "required": ["constraints"] }, { "required": ["statement"] }] }
+    }
+  ],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/problemId" },
+    "name": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Short title for the question, such as 'Minimum additions for quaternion multiplication with at most eight multiplications'."
+    },
+    "map": {
+      "$ref": "common.schema.json#/$defs/mapId",
+      "description": "Identifier of the map to be computed."
+    },
+    "domain": {
+      "$ref": "common.schema.json#/$defs/domainId",
+      "description": "Ring, field, family, or class of scalars under consideration, covering every scalar domain allowed by the map, model, measure, and other stated conditions when omitted."
+    },
+    "parameters": {
+      "$ref": "common.schema.json#/$defs/parameterValues",
+      "description": "Values fixed for parameters of the map, such as a matrix size or truncation order, with unspecified parameters ranging over every choice consistent with the question."
+    },
+    "assumptions": {
+      "$ref": "common.schema.json#/$defs/assumptions",
+      "description": "Additional mathematical hypotheses, such as invertibility of 2 in the base ring."
+    },
+    "model": {
+      "$ref": "common.schema.json#/$defs/modelReference",
+      "description": "Computational model, in a stated version, whose rules specify which computations are allowed and what counts as a correct answer."
+    },
+    "measure": {
+      "$ref": "common.schema.json#/$defs/measureReference",
+      "description": "Quantity studied and the version of its definition, which for a Pareto frontier must have named components evaluated on the same computation."
+    },
+    "objective": {
+      "description": "What the problem asks: exact-value for the optimum, asymptotic-order for its growth up to positive constant factors, asymptotic-equivalence for a function whose ratio to the optimum tends to one, complete-frontier for every attainable cost vector in which improving one component requires worsening another, and feasibility for whether any computation meets all the stated conditions.",
+      "enum": ["exact-value", "asymptotic-order", "asymptotic-equivalence", "complete-frontier", "feasibility"]
+    },
+    "constraints": {
+      "description": "Cost limits that a single computation must meet together; for example, a budget of eight multiplications while minimizing additions is a constraint whose measure counts multiplications, with relation at-most and value 8.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/costConstraint" }
+    },
+    "asymptotic": {
+      "$ref": "common.schema.json#/$defs/asymptotic",
+      "description": "Limit in which an asymptotic objective is posed, giving the parameters that vary, the limits they approach, and how they may vary together, required for asymptotic-order and asymptotic-equivalence and omitted otherwise."
+    },
+    "statement": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Full statement of the question in Markdown and LaTeX, explaining, for a family, whether one construction must work for every member or each member may use its own, and, for a feasibility question without cost constraints, what the computation must achieve."
+    },
+    "assessment": {
+      "description": "Dated editorial judgment of progress on an unresolved problem. Two further statuses are derived from results rather than recorded here: solved, when accepted, established results settle the question, and nothing known, when no applicable result is both established and accepted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "date", "justification", "based_on"],
+      "properties": {
+        "status": {
+          "description": "Level of progress: strong-bounds when the results substantially narrow the possible answers, and little-known when only elementary bounds are available or substantial uncertainty remains.",
+          "enum": ["strong-bounds", "little-known"]
+        },
+        "date": {
+          "$ref": "common.schema.json#/$defs/date",
+          "description": "Date the evidence was assessed."
+        },
+        "justification": {
+          "$ref": "common.schema.json#/$defs/text",
+          "description": "Explanation of what the cited results settle, what remains unresolved, and why that amounts to the selected level of progress."
+        },
+        "based_on": {
+          "$ref": "common.schema.json#/$defs/resultIds",
+          "description": "Results considered on the assessment date, recorded so that the judgment can be read against the evidence available at that time."
+        }
+      }
+    },
+    "references": {
+      "$ref": "common.schema.json#/$defs/references",
+      "description": "Sources that pose the question, discuss its history, or document its open status."
+    },
+    "tags": { "$ref": "common.schema.json#/$defs/tags" },
+    "notes": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Historical context, connections with related questions, or other remarks about the problem."
+    },
+    "contributors": { "$ref": "common.schema.json#/$defs/catalogueContributors" },
+    "lifecycle": {
+      "$ref": "common.schema.json#/$defs/lifecycle",
+      "properties": { "replaced_by": {"$ref": "common.schema.json#/$defs/problemId"} }
+    }
+  },
+  "if": { "properties": { "objective": { "enum": ["asymptotic-order", "asymptotic-equivalence"] } } },
+  "then": { "required": ["asymptotic"] },
+  "else": { "properties": { "asymptotic": false } }
+}

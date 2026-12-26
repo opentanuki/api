@@ -1,0 +1,339 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentanuki.com/schemas/v1/map.schema.json",
+  "title": "Open TANUKI map",
+  "description": "A multilinear or polynomial operation on ordered input spaces over a common scalar ring or field.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "slug", "summary", "tags", "kind", "parameters", "base_ring", "inputs", "output", "definition"],
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/mapId"
+    },
+    "name": {"$ref": "common.schema.json#/$defs/text", "description": "Canonical name of the map."},
+    "slug": {
+      "$ref": "common.schema.json#/$defs/slug",
+      "description": "Name used in the URL of the map page."
+    },
+    "summary": {"$ref": "common.schema.json#/$defs/text", "description": "Brief description of what the map computes."},
+    "symbol": {
+      "$ref": "common.schema.json#/$defs/text",
+      "description": "Conventional notation for the map in LaTeX without math delimiters."
+    },
+    "aliases": {"$ref": "common.schema.json#/$defs/textList", "description": "Other names for this map."},
+    "tags": {
+      "$ref": "common.schema.json#/$defs/tags",
+      "description": "Keywords describing the mathematical subjects, structures, or applications associated with this map."
+    },
+    "kind": { "$ref": "common.schema.json#/$defs/mapKind" },
+    "polynomial": {
+      "description": "Interpretation of a polynomial map: the required equality criterion and degree information for the coordinate polynomials as written, before any pointwise simplification, with any unknown degree omitted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["equality"],
+      "properties": {
+        "equality": { "$ref": "common.schema.json#/$defs/polynomialEquality" },
+        "degree": { "$ref": "#/$defs/degree", "description": "Total degree of the map, the largest sum of exponents in any nonzero monomial of any output coordinate, omitted for the zero map." },
+        "multidegree": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/degree" },
+          "description": "Degree in each independent input, in input order, where the degree in an input is the largest sum of exponents of that input's coordinates in any monomial."
+        },
+        "homogeneous": { "type": "boolean", "description": "True if every nonzero monomial across all output coordinates has the same total degree." }
+      }
+    },
+    "objects": {
+      "description": "Objects associated with this map beyond those referenced by its spaces or definition.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "common.schema.json#/$defs/objectId"}
+    },
+    "operation": {
+      "$ref": "common.schema.json#/$defs/slug",
+      "description": "Kind of operation used to group related maps, such as conjugation or convolution, omitted for an object operation, whose definition.operation supplies the classification."
+    },
+    "parameters": {
+      "$ref": "common.schema.json#/$defs/parameters",
+      "description": "Named parameters fixed before evaluating the map, including the scalar ring or field named by base_ring.",
+      "minProperties": 1
+    },
+    "base_ring": {
+      "$ref": "common.schema.json#/$defs/identifier",
+      "description": "Name of the parameter specifying the common scalar ring or field used for the input and output coordinates."
+    },
+    "inputs": {
+      "description": "Ordered input spaces, one for each independent argument, so that the number of entries is the arity, where the same space may appear more than once.",
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/space"}
+    },
+    "output": {
+      "$ref": "#/$defs/space",
+      "description": "Space containing the result, with dimension 1 for a scalar output in the standard basis."
+    },
+    "definition": {
+      "description": "Rule determining the output for every admissible tuple of inputs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["object-operation", "formula", "matrix", "tensor", "multiplication-table", "recurrence", "generator", "straight-line-program"],
+          "description": "Form of the rule: object-operation for an operation of an object, formula for a rule given in expression, recurrence for a rule given in expression or a file, and matrix, tensor, multiplication-table, generator, or straight-line-program for a rule given in a file. A multilinear map cannot use straight-line-program, and a polynomial map cannot use matrix, tensor, or multiplication-table."
+        },
+        "object": {
+          "$ref": "common.schema.json#/$defs/objectId",
+          "description": "Identifier of the object whose construction defines the operation."
+        },
+        "bindings": { "$ref": "common.schema.json#/$defs/bindings", "description": "Values for every parameter of the referenced object at this occurrence, such as {R: {parameter: R}, rows: {parameter: m}, cols: {parameter: p}} for an m by p matrix over R, or {} for an object without parameters." },
+        "operation": {
+          "$ref": "common.schema.json#/$defs/slug",
+          "description": "Name of the operation in the referenced object, such as multiplication, which also classifies the map."
+        },
+        "coefficient_ring": { "$ref": "common.schema.json#/$defs/domainId", "description": "Domain containing the coefficients as written, before they are interpreted in the base ring, such as the integers for integer structure constants." },
+        "expression": {
+          "$ref": "common.schema.json#/$defs/text",
+          "description": "LaTeX formula without math delimiters, which states the rule for a formula or an inline recurrence and otherwise illustrates it, for example by showing how the arguments enter an object operation, writing the defined quantity with \\coloneqq, as in z \\coloneqq xy."
+        },
+        "description": {
+          "$ref": "common.schema.json#/$defs/text",
+          "description": "Introduction to the rule, read before the expression: the variables and conventions it uses, such as coordinates, normalization, or the ordering of tensor indices."
+        },
+        "file": {
+          "$ref": "common.schema.json#/$defs/relativePath",
+          "description": "Path from the map directory to the file holding the defining data, recurrence, generator, or straight-line program."
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"enum": ["object-operation"]}}},
+          "then": {"required": ["object", "operation"]},
+          "else": {"not": {"anyOf": [{"required": ["object"]}, {"required": ["operation"]}]}}
+        },
+        {"if": {"properties": {"type": {"enum": ["formula"]}}}, "then": {"required": ["expression"]}},
+        {
+          "if": {"properties": {"type": {"enum": ["recurrence"]}}},
+          "then": {"anyOf": [{"required": ["expression"]}, {"required": ["file"]}]}
+        },
+        {
+          "if": {"properties": {"type": {"enum": ["matrix", "tensor", "multiplication-table", "generator", "straight-line-program"]}}},
+          "then": {"required": ["file"]}
+        }
+      ],
+      "dependentRequired": { "object": ["bindings"], "bindings": ["object"] }
+    },
+    "properties": {
+      "$ref": "common.schema.json#/$defs/properties",
+      "description": "Mathematical assertions about this map and the conditions under which they hold."
+    },
+    "relationships": {
+      "description": "Directed mathematical relationships from this map to other maps.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "description": "One relationship to another map.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "map"],
+        "properties": {
+          "type": {
+            "$ref": "common.schema.json#/$defs/slug",
+            "description": "Relation read from this map to the target, such as restriction-of, or isomorphic-to when the two maps agree after invertible linear changes of the coordinates of their inputs and output, a symmetric relation that only one of the two maps declares."
+          },
+          "map": {"$ref": "common.schema.json#/$defs/mapId", "description": "Identifier of the target map."},
+          "bindings": { "$ref": "common.schema.json#/$defs/bindings", "description": "Substitution for the parameters of the related record, expressed in terms of this record." },
+          "description": {
+            "$ref": "common.schema.json#/$defs/text",
+            "description": "How the maps are related, including any parameter substitutions or coordinate changes."
+          },
+          "assumptions": {"$ref": "common.schema.json#/$defs/assumptions"},
+          "identification": { "$ref": "#/$defs/identification" },
+          "evidence": { "$ref": "common.schema.json#/$defs/evidence", "description": "Proofs of the relationship, such as a Lean theorem that the two maps agree under the identification." },
+          "references": {
+            "$ref": "common.schema.json#/$defs/references",
+            "description": "Sources establishing the relationship."
+          }
+        },
+        "dependentSchemas": {
+          "identification": { "properties": { "type": { "const": "isomorphic-to" } } }
+        }
+      }
+    },
+    "references": {
+      "$ref": "common.schema.json#/$defs/references",
+      "description": "Sources describing the map, given as reference IDs."
+    },
+    "links": {
+      "$ref": "common.schema.json#/$defs/links"
+    },
+    "complexity_assessment": {
+      "$ref": "common.schema.json#/$defs/complexityAssessment",
+      "description": "Overall judgment of progress on the map's complexity questions, shown on its overview page with any scope restriction, and omitted until the evidence has been assessed."
+    },
+    "specialized_assessments": { "$ref": "common.schema.json#/$defs/specializedAssessments" },
+    "literature_searches": {
+      "$ref": "common.schema.json#/$defs/literatureSearches",
+      "description": "Searches for complexity results about the map. Without accepted results, a search with no restriction to particular measures that found nothing makes the map show as nothing known."
+    },
+    "featured_software": {
+      "description": "Software to highlight on this page, in display order. Each project must already be linked through its supported operations or implementations.",
+      "type": "array", "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/softwareId" }
+    },
+    "featured_specializations": {
+      "$ref": "common.schema.json#/$defs/featuredSpecializations",
+      "description": "Special cases to highlight on the map page, in display order, such as multiplication modulo x^n for a particular value of n, a particular scalar domain, or both."
+    },
+    "featured_kernels": {
+      "description": "Native routines to highlight on this page, in display order, chosen from those whose circuits compute this map.",
+      "type": "array", "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/kernelId" }
+    },
+    "featured_algorithms": {
+      "description": "Algorithms to list on the map's overview page, in display order.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "common.schema.json#/$defs/algorithmId"}
+    },
+    "formalization": {
+      "$ref": "common.schema.json#/$defs/leanDefinition",
+      "description": "The Lean definition of the map in a formalization."
+    },
+    "contributors": { "$ref": "common.schema.json#/$defs/catalogueContributors" },
+    "lifecycle": {
+      "$ref": "common.schema.json#/$defs/lifecycle",
+      "properties": { "replaced_by": {"$ref": "common.schema.json#/$defs/mapId"} }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "polynomial" } } },
+      "then": { "required": ["polynomial"] }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "rational" } } },
+      "then": { "properties": { "polynomial": false } }
+    },
+    {
+      "if": { "properties": { "kind": { "enum": ["polynomial", "rational"] } } },
+      "then": {
+        "properties": { "definition": { "properties": { "type": { "not": { "enum": ["matrix", "tensor", "multiplication-table"] } } } } }
+      },
+      "else": {
+        "properties": { "polynomial": false, "definition": { "properties": { "type": { "not": { "const": "straight-line-program" } } } } }
+      }
+    },
+    {
+      "if": {"properties": {"definition": {"properties": {"type": {"enum": ["matrix"]}}}}},
+      "then": {"properties": {"inputs": {"maxItems": 1}}}
+    },
+    {
+      "if": {"properties": {"definition": {"properties": {"type": {"enum": ["multiplication-table"]}}}}},
+      "then": {"properties": {"inputs": {"minItems": 2, "maxItems": 2}}}
+    },
+    {
+      "if": {"properties": {"definition": {"properties": {"type": {"enum": ["object-operation"]}}}}},
+      "then": {"not": {"required": ["operation"]}}
+    }
+  ],
+  "$defs": {
+    "identification": {
+      "description": "Exact identification of an isomorphic-to relationship, under which this map and the target, with the target's parameters given by the bindings, are the same map over every base ring that the assumptions allow. For this map f and the target g with inputs x_1, ..., x_k, it gives invertible linear maps P_1, ..., P_k of the input spaces and P_0 of the output space, each from a space of this map to the matching space of the target, such that g(P_1 x_1, ..., P_k x_k) = P_0 f(x_1, ..., x_k). Results proved for either map are recorded for the other as described in docs/catalogue.md.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "enum": ["identical", "signed-permutation", "basis-change"],
+          "description": "Form of the linear maps: identical when every P_i is the identity, so that the two maps agree coordinate by coordinate, signed-permutation when each P_i sends every basis vector to a basis vector or its negative, and basis-change for any other invertible linear maps."
+        },
+        "inputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/coordinateChange" },
+          "description": "The linear maps P_1, ..., P_k of the inputs, in input order."
+        },
+        "output": { "$ref": "#/$defs/coordinateChange", "description": "The linear map P_0 of the output." },
+        "description": {
+          "$ref": "common.schema.json#/$defs/text",
+          "description": "The identification in words, including any constants, such as a square root of -1, that integer matrices cannot give."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "identical" } } },
+          "then": { "not": { "anyOf": [{ "required": ["inputs"] }, { "required": ["output"] }] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "signed-permutation" } } },
+          "then": {
+            "required": ["inputs", "output"],
+            "properties": {
+              "inputs": { "items": { "$ref": "#/$defs/signedPermutation" } },
+              "output": { "$ref": "#/$defs/signedPermutation" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "basis-change" } } },
+          "then": {
+            "anyOf": [{ "required": ["inputs", "output"] }, { "required": ["description"] }],
+            "properties": {
+              "inputs": { "items": { "$ref": "#/$defs/integerMatrix" } },
+              "output": { "$ref": "#/$defs/integerMatrix" }
+            }
+          }
+        }
+      ]
+    },
+    "coordinateChange": {
+      "description": "A linear map from a space of this map to the matching space of the target, given as a signed permutation or as an integer matrix.",
+      "oneOf": [{ "$ref": "#/$defs/signedPermutation" }, { "$ref": "#/$defs/integerMatrix" }]
+    },
+    "signedPermutation": {
+      "description": "A signed permutation of the basis, whose entry a is b or -b when basis vector a of the space of this map goes to basis vector b of the target's space or to its negative, both counted from 1.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "integer", "not": { "const": 0 } }
+    },
+    "integerMatrix": {
+      "description": "A square matrix with integer entries, given by its rows, whose column a holds the coordinates in the target's basis of the image of basis vector a, with a determinant that is a unit of every admissible base ring.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "array", "minItems": 1, "items": { "type": "integer" } }
+    },
+    "degree": {
+      "description": "A nonnegative integer or a formula for one in the map parameters.",
+      "oneOf": [{ "type": "integer", "minimum": 0 }, { "$ref": "common.schema.json#/$defs/expression" }]
+    },
+    "space": {
+      "description": "A finite free module over the base ring, whose dimension is given directly or obtained from a mathematical object.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "$ref": "common.schema.json#/$defs/text",
+          "description": "LaTeX symbol for an element of this space in the defining expression, without math delimiters."
+        },
+        "object": { "$ref": "common.schema.json#/$defs/objectId", "description": "Object supplying this module, whose dimension and ordered basis are inherited after its bindings are applied." },
+        "bindings": { "$ref": "common.schema.json#/$defs/bindings", "description": "Values for every parameter of the referenced object at this occurrence, such as {R: {parameter: R}, rows: {parameter: m}, cols: {parameter: p}} for an m by p matrix over R, or {} for an object without parameters." },
+        "dimension": {
+          "$ref": "common.schema.json#/$defs/dimension",
+          "description": "Number of basis elements, given as a positive integer or an expression in the parameters, which must agree with the object's dimension when an object is also given."
+        },
+        "basis": {
+          "$ref": "common.schema.json#/$defs/basis",
+          "description": "Ordered labels, one per dimension, for the basis used to interpret coordinates, taking precedence over the object's default basis."
+        },
+        "description": {
+          "$ref": "common.schema.json#/$defs/text",
+          "description": "Mathematical interpretation of the space, including any conventions needed to interpret its coordinates."
+        }
+      },
+      "anyOf": [{"required": ["dimension"]}, {"required": ["object"]}],
+      "dependentRequired": { "object": ["bindings"], "bindings": ["object"] }
+    }
+  }
+}

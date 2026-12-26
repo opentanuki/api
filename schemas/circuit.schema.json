@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opentanuki.com/schemas/v1/circuit.schema.json",
+  "title": "Open TANUKI arithmetic circuit",
+  "description": "A realization of an algorithm that fixes the arithmetic operations and their dependencies, given as a straight-line program in a text file beside the record.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "slug", "algorithm", "file", "fused_multiply_add"],
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/circuitId" },
+    "name": { "$ref": "common.schema.json#/$defs/text", "description": "Name of the circuit, including a distinguishing feature when several circuits realize the same algorithm." },
+    "slug": { "$ref": "common.schema.json#/$defs/slug", "description": "Name used in the URL of the circuit page." },
+    "summary": { "$ref": "common.schema.json#/$defs/text", "description": "Brief explanation of the choice of operations, such as reusing a partial sum or grouping additions to reduce depth." },
+    "algorithm": {
+      "$ref": "common.schema.json#/$defs/algorithmId",
+      "description": "Identifier of the algorithm realized by the circuit, which identifies the map and the coordinate conventions for the inputs and outputs."
+    },
+    "model": {
+      "$ref": "common.schema.json#/$defs/modelReference",
+      "description": "Computational rules that the circuit is designed to satisfy, which may be omitted because each cost also names the model under which it is evaluated."
+    },
+    "domain": {
+      "$ref": "common.schema.json#/$defs/domainId",
+      "description": "Further restriction on the base ring or field for this circuit, omitted when the circuit works over every scalar domain allowed by the algorithm and remaining hypotheses; a restriction of the inputs belongs in input_domain."
+    },
+    "parameters": {
+      "$ref": "common.schema.json#/$defs/parameterValues",
+      "description": "Values fixed for parameters of the map, such as the matrix dimensions for which this circuit was constructed."
+    },
+    "options": {
+      "$ref": "common.schema.json#/$defs/parameterValues",
+      "description": "Choices made for options of the algorithm, such as the size at which a recursive construction switches to direct multiplication."
+    },
+    "assumptions": {
+      "$ref": "common.schema.json#/$defs/assumptions",
+      "description": "Additional conditions needed for this circuit to evaluate the map correctly, including any needed to interpret constants and to make divisions valid on every admissible input."
+    },
+    "file": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*[.]txt$(?![\\s\\S])",
+      "description": "Name of the text file in the circuit directory that holds the straight-line program, which lists the inputs and outputs and every operation of the circuit."
+    },
+    "format": {
+      "enum": ["circuit-text"],
+      "default": "circuit-text",
+      "description": "Format of the program file, circuit-text for the line format of the catalogue guide."
+    },
+    "fused_multiply_add": {
+      "type": "boolean",
+      "description": "Whether the program uses a fused multiply-add fma(x, y, w), which computes x*y + w with a single rounding, as the linter checks against the file; a dyadic gate such as w + 2*v is a combination and does not count."
+    },
+    "input_domain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["equations"],
+      "description": "Set of inputs on which the circuit must compute the map, given by polynomial equations in the input names of the program file, omitted when the circuit is correct on every input.",
+      "properties": {
+        "equations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "description": "Equations p = q between polynomials in the input names, written with integers, +, -, *, ^ with a nonnegative integer exponent, / by a positive integer, and parentheses, such as a0^2 + a1^2 + a2^2 + a3^2 = 1.",
+          "items": { "type": "string", "maxLength": 512, "pattern": "^[A-Za-z0-9_ +*/^()-]+=[A-Za-z0-9_ +*/^()-]+$(?![\\s\\S])" }
+        },
+        "description": { "$ref": "common.schema.json#/$defs/text", "description": "The domain in words, such as the unit quaternions." }
+      }
+    },
+    "nonvanishing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["polynomials"],
+      "description": "Hypothesis that makes every division of the program defined, present exactly when the program divides: each listed polynomial in the input names takes an invertible value.",
+      "properties": {
+        "polynomials": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "description": "Polynomials in the input names, in the notation of the input domain's equations, such as the squared norm a0^2 + a1^2 + a2^2 + a3^2.",
+          "items": { "type": "string", "maxLength": 512, "pattern": "^[A-Za-z0-9_ +*/^()-]+$(?![\\s\\S])" }
+        },
+        "description": { "$ref": "common.schema.json#/$defs/text", "description": "The hypothesis in words, such as that the norm is invertible." }
+      }
+    },
+    "costs": {
+      "description": "Costs of this particular circuit under specified models and measures, which can differ between circuits for the same algorithm, for example in depth.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/cost" }
+    },
+    "authors": { "$ref": "common.schema.json#/$defs/contributors", "description": "People or organizations credited with constructing this circuit." },
+    "evidence": {
+      "$ref": "common.schema.json#/$defs/evidence",
+      "description": "Evidence for this circuit, such as a derivation of the output coordinates, a citation to a proof, or the ID of a verification that checks it."
+    },
+    "review": {
+      "$ref": "common.schema.json#/$defs/reviewStatus",
+      "default": "unreviewed",
+      "description": "Catalogue review of the circuit and its evidence, unreviewed when omitted."
+    },
+    "dependencies": { "$ref": "common.schema.json#/$defs/resultIds", "description": "Mathematical results used to construct the circuit or establish its correctness." },
+    "references": { "$ref": "common.schema.json#/$defs/references", "description": "Additional sources describing this circuit." },
+    "tags": { "$ref": "common.schema.json#/$defs/tags" },
+    "links": { "$ref": "common.schema.json#/$defs/links" },
+    "notes": { "$ref": "common.schema.json#/$defs/text", "description": "Further conventions, such as the interpretation of symbolic constants or choices made when generating the circuit." },
+    "contributors": { "$ref": "common.schema.json#/$defs/catalogueContributors" },
+    "lifecycle": {
+      "$ref": "common.schema.json#/$defs/lifecycle",
+      "properties": { "replaced_by": {"$ref": "common.schema.json#/$defs/circuitId"} }
+    }
+  }
+}
