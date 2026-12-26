@@ -1,19 +1,27 @@
-# Building an API release
+# Publishing the rolling API
 
-This document gives the rules by which a build turns accepted changes in the
-source repositories into a release, for the maintainers who run it, while
-[SPECIFICATION.md](SPECIFICATION.md) describes the files that result. The rules
-protect the specification's promises to clients: every published claim is
-checked in Lean, every published identifier keeps resolving, and every release
-lists what it changed.
+The [v1 contract](SPECIFICATION.md) describes what clients read. Publish
+after accepted changes, even several times a day. No catalogue tags or
+scheduled releases are required. A kernel build, a new measurement and a
+mathematical contribution can each update the API independently.
 
 ## Inputs
 
-A build runs after every accepted change. It reads the database, the proof
-graphs, and the API repository at pinned commits, which the manifest records,
-and every file of the release comes from one selection of records at those
-commits. Accepted records carry final identifiers, which the database assigns on
-acceptance, so that contributions prepared at the same time cannot collide.
+Pin the database, proof graphs, API generator and available kernel registry
+to full Git commit IDs. Record them in the manifest. Keep a build inventory
+of signed artifact descriptors and measurement reports with their source
+URLs and SHA-256 digests. Record its digest as `native_index` and preserve
+the inventory with the build inputs. Use `null` until one exists.
+
+Serialize publication. A queued build can incorporate several accepted
+changes. Start from the last successful manifest and refresh all source
+heads before pinning. If another publication wins the race, rebuild the
+comparison against it. Never overwrite newer data with a stale build.
+Skip unchanged inputs. Assign each publication a unique URL-safe `update`
+ID and link it to `previous_update`. Only the format uses `api_version`.
+
+Run catalogue validation first. Use the permanent IDs assigned to accepted
+records. Resolve every link by ID, including model and measure versions.
 
 ## Selecting records
 
@@ -23,7 +31,8 @@ a verification record, with its outcome at the pinned Lean revision and a
 reviewed explanation of how the formal statement establishes the claim; a
 citation, or a passing check of another target, is not enough. Since a
 verification pins the revision at which it ran, its outcome stays valid, and
-only new or changed results need new checks.
+a change to the claim, its dependencies or the verification requires a new
+check. Apply the same standard to theorems and proven error guarantees.
 
 A property assertion is published only when its `proof` identifies a checked
 Lean statement that establishes the stated value under the recorded hypotheses:
@@ -33,33 +42,104 @@ an external formalization at the revision that its reference names, such as
 definitions, descriptions, census files, and benchmark measurements are
 published as they are.
 
+## Building lookup files
+
+Generate the index and object operations from the selected records. Keep
+the parameter bindings on each input and output. Build the map summaries
+and `bounds.json` from the same results, preserving their revisions,
+domains, hypotheses, constraints and asymptotic regimes. Check both views
+agree. Include only published targets in shared verification records.
+
+Join each circuit to its algorithm and map, and each implementation to
+its circuit when present. Include external implementations even when they
+have no downloadable code. For native routines, check the registry against
+the database IDs, basis, dimensions, input conditions, layout, precision,
+instruction requirements and ABI. Reject conflicting links and placeholder
+IDs. A valid record without a binary remains discoverable.
+
+## Signing native libraries
+
+The kernels build produces native libraries separately from the API.
+Group implementations and instruction sets by map and target platform
+where practical. Extract the actual exports from the tested build. Test
+the native interface and scalar fallback on the target, including vector
+tails. Publish only tested artifacts. Keep the same artifact when the
+catalogue changes without a code or build change.
+
+Upload each library under an immutable name to the kernels repository's
+GitHub Releases assets. Verify the uploaded bytes. For each SHA-256 digest,
+produce one descriptor as specified in [the download contract](SPECIFICATION.md#downloading-and-reusing-code).
+Include the target OS, architecture, runtime dependencies, ABI, source
+commit and exact exports. Never repoint an existing URL to different bytes.
+
+The v1 signature envelope has three strings, `key_id`, `payload` and
+`signature`. Encode both payload and signature in standard padded Base64.
+Sign the exact UTF-8 JSON payload bytes with Ed25519 using a maintained
+signing library in a trusted build environment. The payload is the descriptor.
+Keep signing keys outside the catalogue builder. The builder and Python
+client verify the signature before interpreting the payload, using an
+independently distributed trusted key for `key_id`. Reject unknown keys,
+duplicate JSON keys, mismatched digests and unapproved download locations.
+Restrict redirects to trusted HTTPS asset hosts. Test key rotation before
+removing a trusted key.
+
+## Preparing measurements
+
+Import timing and stability independently. Require an exact artifact digest,
+kernel ID, build settings, platform, dtype, layout, protocol and workload
+for each selectable measurement. Keep unbound and historical reports for
+inspection only. A replacement library needs its own evidence. Benchmark
+and stability runs can be reused for unchanged bytes under the same protocol.
+
+For each timed block divide elapsed nanoseconds by completed evaluations.
+Publish the mean and median of those block values and the block count.
+Separate dedicated runs from shared CI regression checks. Preserve batch
+sizes, including sizes with scalar tails. Summarize error against the
+reference at the stored inputs. Keep the metric, normalization, sample
+count, undefined count and available statistics. Never infer a proof from
+a measurement. Attach a guarantee only when its proof covers the relevant
+routine, arithmetic, inputs and error metric.
+
+Generate `kernels.json` and `performance.json` for every active map, using
+empty arrays when appropriate. Sort by stable IDs and workload keys.
+Compute `selection_id` as the lowercase SHA-256 of the UTF-8 JSON array
+`[kernels, performance]` in that order, omitting both `selection_id` fields.
+Use RFC 8785 canonical JSON and reject nonfinite numbers. Insert this digest in both files. Invalidate both
+when candidates, artifacts, costs, conditions or measurements change.
+Include referenced circuit revisions in the candidate data for this purpose.
+
 ## Retiring records and computing revisions
 
-A build compares its selection with the previous release. A published record
+A build compares its selection with the previous publication. A published record
 that is no longer selected becomes a retired record, with its status taken from
 the database: `merged` or `deprecated` from its `lifecycle`, with the reason and
 `replaced_by`, or `withdrawn` or `disputed` from the review status of a result.
 The database retires published records and never deletes them, so a published
 record that disappears for any other reason stops the build.
 
-The same comparison gives the revisions. A record whose published content
-changed, including a newly retired one, receives the next revision and the new
-release as `_meta.changed`, and the changelog of the release lists every
-identifier added, changed, or retired.
+Compare record content including generated links but excluding its own
+revision and change ID. Start revisions at 1. Increment changed records
+once, including newly retired ones, and set `_meta.changed` to the update
+ID. Compute result revisions before map summaries. Keep unchanged files
+byte-identical. Include derived path changes in `refresh` and `remove`,
+even when no records changed. Exclude the manifest, snapshots and change
+logs from their own change lists.
 
 ## Checking and deploying
 
-Indexes, summaries, generated fields, the changelog, and the snapshot are built
-from the selected records only, and shared verification records keep only
-published targets. Before deployment the build checks that every link and proof
-reference resolves, that every census table matches its digest, and that no
-published identifier has disappeared, and a failed check leaves the previous
-release current.
+Before publishing, check references, retired IDs, census digests, snapshot
+contents, signatures and all measurement joins. Exercise the quaternion
+lookup from object to bound and from map to a supported kernel. Test
+unavailable CPU features, wrong ABI, missing or undefined errors, unmatched
+tolerances, stale indexes, corrupted downloads and offline cache reuse.
+Check that a benchmark-only update changes the selection without requiring
+a new library and a metadata-only update can reuse the native inventory.
 
-Deployment uploads every other file before the manifest, so that a release
-becomes current only when it is complete. Current files and the manifest are
-served with an entity tag and a cache lifetime of at most five minutes, whereas
-changelogs and snapshots never change and are served as immutable. Changelogs
-are kept for 90 days and each snapshot for one day after it is replaced. Nothing
-older is kept, since the records of any release can be rebuilt from the commits
-that its manifest records.
+Stage a complete static site. Generate the snapshot and its digest, change
+log and manifest from the same inputs. Deploy the tree together, or publish
+the manifest last on hosts that support ordered writes. A failed check
+leaves the previous publication current. Revalidate the manifest and mutable
+paths when refreshing. Use conditional requests where supported. Retain
+change logs for 90 days and each snapshot for one day after replacement.
+Keep binaries outside the Pages deployment. A snapshot expiring does not
+retire a kernel or invalidate a cached library.
