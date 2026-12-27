@@ -1,5 +1,6 @@
 """Exact, conservative intervals for specializations seen in the catalogue."""
 from collections import defaultdict
+import operator
 
 import re
 
@@ -13,12 +14,44 @@ IMPLIES = {
 }
 
 
+COMPARISONS = {
+    "equal": ("eq", operator.eq),
+    "not-equal": ("ne", operator.ne),
+    "less-than": ("lt", operator.lt),
+    "at-most": ("le", operator.le),
+    "greater-than": ("gt", operator.gt),
+    "at-least": ("ge", operator.ge),
+}
+
+PREDICATE_SEMANTICS = {
+    "equals-domain": dict(subject="domain", operation="id-equals", operands=["domain"]),
+    "in-domain": dict(subject="domain", operation="belongs-to", operands=["domain"]),
+    "characteristic-equal": dict(subject="characteristic", operation="eq", operands=["value"]),
+    "characteristic-not-equal": dict(subject="characteristic", operation="ne", operands=["value"]),
+    "invertible": dict(subject="domain", operation="is-unit", operands=["value"]),
+    "square": dict(subject="domain", operation="is-square", operands=["value"]),
+    "prime": dict(subject="integer", operation="is-prime", operands=[]),
+    "positive": dict(subject="integer", operation="positive", operands=[]),
+    "nonzero": dict(subject="integer", operation="nonzero", operands=[]),
+    "congruent": dict(subject="integer", operation="remainder-equals", operands=["modulus", "value"]),
+    "custom": dict(subject="parameter", operation="requires-review", operands=["condition"]),
+    **{key: dict(subject="integer", operation=operation, operands=["value"])
+       for key, (operation, _) in COMPARISONS.items()},
+    **{key: dict(subject="domain", operation="has-type-fact", fact=key, operands=[])
+       for key in ("nonzero-ring", "field", "integral-domain", "algebraically-closed")},
+}
+
+
 def domain_facts(domains):
     for d in domains.values():
         facts = {d["type"]}
-        for t, implied in IMPLIES.items():
-            if t in facts:
-                facts.update(implied)
+        pending = list(facts)
+        while pending:
+            implied = set(IMPLIES.get(pending.pop(), ())) - facts
+            facts.update(implied)
+            pending.extend(implied)
+        if d["slug"] == "complex-numbers":
+            facts.add("algebraically-closed")
         char = d.get("characteristic")
         classes = {d["id"]}
         for key, other in domains.items():
@@ -41,6 +74,11 @@ def instance(mid, values):
     if all(re.fullmatch("[A-Za-z]+", k) and type(v) is int for k, v in values.items()):
         return mid + "".join(f"__{k}{values[k]}" for k in sorted(values))
     return mid + "__x-" + digest(encode(values))
+
+
+def specialization(mapping, parameters):
+    """A specialization key carries coordinate parameters. Scalar scope is indexed separately."""
+    return {name: value for name, value in parameters.items() if name != mapping.get("base_ring")}
 
 
 def holds(test, base, fixed, domain):
@@ -66,8 +104,10 @@ def holds(test, base, fixed, domain):
         return n > 0 if op == "positive" else n != 0
     if type(val) is not int:
         return False
-    return {"equal": n == val, "not-equal": n != val, "at-least": n >= val,
-            "at-most": n <= val, "greater-than": n > val, "less-than": n < val}.get(op, False)
+    if op == "congruent":
+        return n % test["modulus"] == val
+    comparison = COMPARISONS.get(op)
+    return comparison is not None and comparison[1](n, val)
 
 
 def scalar(x):
@@ -87,7 +127,8 @@ def intervals(mapping, domains, instances, number):
         for r in mapping["_meta"]["results"]:
             if "asymptotic" in r or r["relation"] not in ("lower-bound", "upper-bound", "exact"):
                 continue
-            if not all(fixed.get(k) == v for k, v in r.get("parameters", {}).items()):
+            result_parameters = r.get("parameters", {})
+            if not all(fixed.get(k) == v for k, v in specialization(mapping, result_parameters).items()):
                 continue
             try:
                 value = number(r.get("value"), params, fixed)
@@ -98,7 +139,9 @@ def intervals(mapping, domains, instances, number):
             for key, d in domains.items():
                 if params[base]["type"] not in d["_meta"]["facts"]:
                     continue
-                if "domain" in r and r["domain"] not in d["_meta"]["belongs_to"]:
+                required_domains = (r.get("domain"), params[base].get("domain"), result_parameters.get(base))
+                if any(required is not None and required not in d["_meta"]["belongs_to"]
+                       for required in required_domains):
                     continue
                 if not all(holds(t, base, fixed, d) for t in r.get("assumptions", [])):
                     continue

@@ -70,19 +70,28 @@ class Catalogue(unittest.TestCase):
         self.assertIn("D000010", self.files["domains.json"]["D000005"]["_meta"]["belongs_to"])
 
     def test_joins(self):
-        ids = self.files["index.json"]["ids"]
+        shards = self.files["index.json"]["collections"]
+        ids = {key: info for shard in shards.values() for key, info in self.files[shard]["ids"].items()}
+        self.assertEqual(self.files[shards["objects"]]["slugs"]["quaternions"], "O000004")
+        self.assertFalse(any(f"R{number:06d}" in ids for number in range(10489, 10493)))
         for path, bounds in self.files.items():
             if not path.endswith("/bounds.json"):
                 continue
             mid = bounds["map"]
             self.assertEqual(self.files[f"maps/{mid}.json"]["_meta"]["results"], bounds["results"])
+            for result in bounds["results"]:
+                self.assertIn(result["instance"], bounds["instances"])
             for row in bounds["intervals"]:
+                self.assertEqual(row["parameters"], bounds["instances"][row["instance"]])
                 for rid in row["lower_results"] + row["upper_results"]:
                     self.assertEqual(self.files[f"results/{rid}.json"]["map"], mid)
             pair = [dict(self.files[f"maps/{mid}/{name}.json"]) for name in ("kernels", "performance")]
             keys = [index.pop("selection_id") for index in pair]
             self.assertEqual(keys, [digest(rfc8785.dumps(pair))]*2)
+            for row in pair[1]["measurements"]:
+                self.assertIn(row["instance"], bounds["instances"])
             for impl in pair[0]["implementations"]:
+                self.assertEqual(impl["parameters"], bounds["instances"][impl["instance"]])
                 for k in impl["kernels"]:
                     self.assertIn(k["id"], ids)
                     self.assertEqual(self.files[f"kernels/{k['id']}.json"]["implementation"], impl["id"])

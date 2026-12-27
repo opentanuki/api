@@ -4,7 +4,7 @@ from collections import defaultdict
 
 import rfc8785
 
-from .bounds import IMPLIES, domain_facts, instance, intervals
+from .bounds import IMPLIES, PREDICATE_SEMANTICS, domain_facts, instance, intervals, specialization
 from .catalogue import enrich, evidence_filter
 from .common import digest, encode, require
 
@@ -49,9 +49,9 @@ def previous_records(files):
             yield from data["_meta"].get("problems", {}).values()
 
 
-def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, old, update, contract):
+def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, old, update, contract, publication):
     previous = {identity(r): r for r in previous_records(old)}
-    live, retired = evidence_filter(records, kinds, nodes, attestations)
+    live, retired = evidence_filter(records, kinds, nodes, attestations, publication)
     for key, r in live.items():
         if kinds[key] == "object" and not r.get("properties"):
             r.pop("properties", None)
@@ -69,7 +69,7 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
     require(not missing, f"Missing published records: {sorted(missing)[:10]}")
     domains = {k: r for k, r in live.items() if kinds[k] == "domain" and k not in retired}
     domain_facts(domains)
-    vocabulary["implies"] = IMPLIES
+    vocabulary = dict(vocabulary, implies=IMPLIES, predicate_semantics=PREDICATE_SEMANTICS)
     files = {}
 
     def emit(path, schema, data):
@@ -82,7 +82,7 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
     native.attach(live, emit, contract)
     groups = defaultdict(dict)
     stats = {name: dict(current=0, retired=0) for name in lint.DIRECTORIES.values()}
-    index = {"ids": {}, "aliases": {}}
+    indexes = {name: dict(collection=name, ids={}, slugs={}, aliases={}) for name in stats}
     changes = dict(added=set(), changed=set(), retired=set())
     seen = set()
     instances = defaultdict(dict)
@@ -91,6 +91,7 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
         r, kind = live[k], kinds[k]
         key, meta = r["id"], r["_meta"]
         collection = lint.DIRECTORIES[kind]
+        index = indexes[collection]
         before = previous.get(identity(r))
         revise(r, before, update)
         if meta["changed"] == update:
@@ -109,6 +110,7 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
                 mid = r.get("map", meta.get("map"))
                 fixed = dict(live[r["algorithm"]].get("parameters", {})) if kind == "circuit" else {}
                 fixed.update(r.get("parameters", {}))
+                fixed = specialization(live[mid], fixed)
                 token = instance(mid, fixed)
                 instances[mid][token] = fixed
                 if kind == "result":
@@ -116,10 +118,9 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
                     summary.update(revision=meta["revision"], instance=token)
                     live[mid]["_meta"]["results"].append(summary)
             if "slug" in r:
-                slugs = index.setdefault(collection, {})
-                require(slugs.setdefault(r["slug"], key) == key, f"Ambiguous slug: {key}")
+                require(index["slugs"].setdefault(r["slug"], key) == key, f"Ambiguous slug: {key}")
             for alias in r.get("aliases", []):
-                ids = index["aliases"].setdefault(collection, {}).setdefault(alias, [])
+                ids = index["aliases"].setdefault(alias, [])
                 if key not in ids:
                     ids.append(key)
         index["ids"][key] = info
@@ -139,9 +140,15 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
         for candidate in candidates:
             instances[key][candidate["instance"]] = candidate["parameters"]
         instances[key].setdefault(key, {})
+        for entry in r.get("featured_specializations", []):
+            fixed = specialization(r, entry.get("parameters", {}))
+            instances[key][instance(key, fixed)] = fixed
         shared = dict(map=key, revision=meta["revision"])
         best = intervals(r, domains, list(instances[key].values()), lint.checks.number)
-        emit(base + "bounds.json", "bounds", dict(**shared, results=meta["results"], intervals=best))
+        require(all(row["instance"] in instances[key] for row in measurements),
+                f"{key}: performance row without a candidate instance")
+        emit(base + "bounds.json", "bounds", dict(**shared, instances=instances[key],
+                                                results=meta["results"], intervals=best))
         kernels = dict(**shared, implementations=candidates)
         perf = dict(**shared, measurements=measurements)
         token = digest(rfc8785.dumps([kernels, perf]))
@@ -151,13 +158,10 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
 
     for name in ("models", "measures", "domains"):
         emit(name + ".json", name, groups[name])
-    emit("index.json", "index", index)
     directory = {}
-    for collection in sorted(lint.DIRECTORIES.values()):
+    for collection, index in sorted(indexes.items()):
         path = f"index/{collection}.json"
         directory[collection] = path
-        subset = {k: v for k, v in index["ids"].items() if v["collection"] == collection}
-        emit(path, "index", {"ids": subset, collection: index.get(collection, {}),
-                             "aliases": {collection: index["aliases"].get(collection, {})}})
-    emit("index/collections.json", "directory", {"collections": directory})
+        emit(path, "index", index)
+    emit("index.json", "directory", {"collections": directory})
     return files, tables, dict(stats), {k: sorted(v) for k, v in changes.items()}

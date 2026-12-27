@@ -7,8 +7,7 @@ import unittest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.exceptions import InvalidSignature
 
-from generator.bounds import instance, intervals, domain_facts
-from generator.catalogue import checked_targets
+from generator.bounds import PREDICATE_SEMANTICS, instance, intervals, domain_facts, specialization
 from generator.common import encode, digest
 from generator.native import Native, params, verify
 from generator.publish import revise
@@ -27,6 +26,8 @@ class Tests(unittest.TestCase):
 
     def test_instances(self):
         self.assertEqual(instance("M000013", {"n": 4}), "M000013__n4")
+        self.assertEqual(specialization({"base_ring": "K"}, {"n": 4, "K": "D000003"}), {"n": 4})
+        self.assertEqual(PREDICATE_SEMANTICS["congruent"]["operands"], ["modulus", "value"])
         self.assertEqual(instance("M", {"a": 1, "b": 2}), instance("M", {"b": 2, "a": 1}))
         self.assertNotEqual(instance("M", {"n2": 1}), instance("M", {"n": 21}))
         m = dict(id="I", algorithm="A", circuit="C", parameters={"n": 4})
@@ -56,17 +57,21 @@ class Tests(unittest.TestCase):
         self.assertEqual(results["F"]["upper_results"], ["R2"])
         self.assertEqual(results["R"]["lower_results"], ["R1"])
         self.assertIsNone(results["R"]["upper"])
+        claims.append(dict(common, id="R6", relation="upper-bound", value=1,
+                           parameters={"K": "R"},
+                           assumptions=[dict(parameter="n", predicate="congruent", modulus=3, value=1)]))
+        rows = intervals(m, domains, [{"n": 4}], lambda v, *_: v)
+        results = {r["domain"]: r for r in rows}
+        self.assertEqual(results["R"]["upper_results"], ["R6"])
+        self.assertEqual(results["F"]["upper_results"], ["R2"])
 
-    def test_target_scope_and_last_run(self):
-        check = dict(method="proof-assistant", checker={"name": "Lean"}, source={"revision": "1"*40},
-                     targets=[dict(result=k, scope=dict(coverage="full", correspondence="Reviewed"))
-                              for k in ("R1", "R2", "R3")],
-                     runs=[{"outcomes": {k: {"outcome": "passed"} for k in ("R1", "R2", "R3")}},
-                           {"outcomes": {"R2": {"outcome": "failed"}}}])
-        check["targets"][2]["scope"]["coverage"] = "partial"
-        self.assertEqual(list(checked_targets(check)), ["R1"])
-        check["source"] = {}
-        self.assertEqual(list(checked_targets(check)), [])
+    def test_collection_index_schemas(self):
+        directory = {"collections": {"maps": "index/maps.json"}}
+        shard = {"collection": "maps", "ids": {"M000001": {"collection": "maps", "name": "Example"}},
+                 "slugs": {"example": "M000001"}, "aliases": {}}
+        self.assertEqual(self.contract.check("directory", directory), directory)
+        self.assertEqual(self.contract.check("index", shard), shard)
+        self.assertTrue(self.contract.schemas["index"]["$id"].startswith("https://api.opentanuki.com/v1/schemas/"))
 
     def test_revisions(self):
         old = {"id": "M", "_meta": {"revision": 2, "changed": "first"}}
@@ -105,7 +110,7 @@ class Tests(unittest.TestCase):
             live = {"K": dict(implementation="I", abi_version=3, architecture="generic",
                               data_types=["float64"], source={"revision": "1"*40},
                               _meta={"artifacts": [], "benchmarks": ["B"]}),
-                    "I": {"id": "I"}, "B": {"map": "M"}, "A": {}, "C": {}}
+                    "I": {"id": "I"}, "B": {"map": "M"}, "M": {"base_ring": "K"}, "A": {}, "C": {}}
             native.manifests = {"I": m}
             report = dict(kernel="K", artifact=sha, dtype="float64", layout="row-major",
                           benchmark="B", platform=dict(os="linux", architecture="x86_64", cpu="test"),
@@ -134,13 +139,14 @@ class Tests(unittest.TestCase):
             out = Path(tmp)/"v1"
             inputs = dict(database_revision="a"*40, proof_graphs_revision="b"*40, api_revision="c"*40,
                           kernels_revision=None, native_index=None, signing_keys=[],
+                          trust_revision="d"*64, attestations_revision="e"*64,
                           revocations={"keys": [], "artifacts": []})
             now = datetime.now(timezone.utc)
             changes = dict(added=[], changed=[], retired=[])
             def publish(uid, delta, fields):
                 with locked(out):
                     state, old = load_state(out)
-                    return stage(out, self.contract, state, old, {"index.json": {"ids": {}, "aliases": {}}},
+                    return stage(out, self.contract, state, old, {"index.json": {"collections": {}}},
                                  {}, {}, changes, fields, uid, now + timedelta(hours=delta))
             a = publish("a", 0, inputs)
             b = publish("b", 1, inputs)

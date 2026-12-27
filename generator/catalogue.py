@@ -2,7 +2,7 @@
 from dataclasses import asdict
 from fractions import Fraction
 
-from .common import decode, digest, inside, pinned, require
+from .common import digest, inside, require
 
 
 def target_id(target):
@@ -10,38 +10,13 @@ def target_id(target):
                                      "benchmark", "problem") if k in target), None)
 
 
-def checked_targets(v):
-    """A passing run on a sibling target is insufficient."""
-    if (v.get("method") != "proof-assistant" or v["checker"]["name"].lower() != "lean"
-            or not pinned(v["source"].get("revision"))):
-        return
-    for t in v.get("targets", [v.get("target")]):
-        scope = t.get("scope", v.get("scope", {}))
-        if scope.get("coverage") != "full" or not scope.get("correspondence", "").strip():
-            continue
-        key = target_id(t)
-        for run in reversed(v.get("runs", [])):
-            outcome = run.get("outcomes", {}).get(key) if "targets" in v else run
-            if outcome:
-                if outcome.get("outcome") == "passed" and not (
-                    set(outcome.get("observed_axioms", [])) - {"propext", "Quot.sound", "Classical.choice"}
-                ):
-                    yield key
-                break
-
-
 def checked_nodes(root):
-    # The proof-graphs revision must have passed the graph builder's Lean checks.
-    nodes = {}
-    for path in sorted((root / "graphs").glob("*/manifest.json")):
-        graph = decode(path.read_bytes())
-        for n in graph["nodes"]:
-            if n.get("statement") and not n.get("assumed") and n.get("status", "proved") == "proved":
-                nodes[path.parent.name, n["id"]] = n
-    return nodes
+    from tools.publication import proof_graph_nodes
+
+    return proof_graph_nodes(root)
 
 
-def evidence_filter(records, kinds, nodes, attestations):
+def evidence_filter(records, kinds, nodes, attestations, publication):
     retired = {}
     for key, row in records.items():
         life = row.get("lifecycle", {})
@@ -50,45 +25,29 @@ def evidence_filter(records, kinds, nodes, attestations):
         if kinds[key] == "result" and row.get("review") in ("disputed", "withdrawn"):
             retired[key] = {"status": row["review"], "reason": row.get("notes", row["review"])}
     live = {k: r for k, r in records.items() if k not in retired}
-    passed = {k: set(checked_targets(v)) for k, v in live.items() if kinds[k] == "verification"}
-
-    def property_ok(proof, key):
-        if "graph" in proof:
-            node = nodes.get((proof["graph"], proof["node"]))
-            return bool(node and (not node.get("catalogue") or key in node["catalogue"]))
-        ref = live.get(proof.get("reference"), {})
-        rev = ref.get("repository", {}).get("revision")
-        return pinned(rev) and (proof.get("reference"), rev, proof.get("declaration"), key) in attestations
+    verifications = {k: v for k, v in live.items() if kinds[k] == "verification"}
+    results = publication.release_results([r for k, r in live.items() if kinds[k] == "result"],
+                                          verifications.values())
 
     for key, r in list(live.items()):
         kind = kinds[key]
         if kind == "result":
-            if not (r.get("status") == "established" and r.get("review") == "accepted"
-                    and any(e["role"] == "verification" and key in passed.get(e.get("verification"), ())
-                            for e in r["evidence"])):
+            if key in results:
+                live[key] = results[key]
+            else:
                 del live[key]
         if kind == "theorem":
-            citations = [e["citation"] for e in r["evidence"] if e["role"] == "formalization"]
-            if not any((c.get("reference"), c.get("revision"), c.get("declaration"), key)
-                       in attestations for c in citations):
+            if not publication.theorem_verified(r, attestations):
                 del live[key]
         if kind == "object":
             if "properties" in r:
-                r["properties"] = [a for a in r["properties"] if property_ok(a.get("proof", {}), key)]
-            for edge in r.get("relationships", []):
-                if "proof" in edge and not property_ok(edge["proof"], key):
-                    raise ValueError(f"{key}: unverified relationship")
+                r["properties"] = [a for a in r["properties"]
+                                   if publication.property_verified(a.get("proof", {}), key, live, nodes, attestations)]
+            if "relationships" in r:
+                r["relationships"] = [edge for edge in r["relationships"] if "proof" not in edge
+                                      or publication.property_verified(edge["proof"], key, live, nodes, attestations)]
 
-    # Remove claims that depend on unpublished results, including indirect dependencies.
-    while True:
-        lost = [k for k, r in live.items() if kinds[k] == "result" and
-                any(dep not in live for dep in r.get("dependencies", []) if isinstance(dep, str))]
-        if not lost:
-            break
-        for key in lost:
-            del live[key]
-    for key in passed:
-        v = live[key]
+    for key, v in verifications.items():
         if "targets" in v:
             v["targets"] = [t for t in v["targets"] if target_id(t) in live]
             if not v["targets"]:

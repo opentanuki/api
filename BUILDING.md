@@ -88,11 +88,13 @@ assigns public schema IDs and validates responses before publication. Change
 the translation code when a source schema changes. Keep v1 wire names stable.
 
 
-Generate the index and object operations from the selected records. Keep
-the parameter bindings on each input and output. Build the map summaries
-and `bounds.json` from the same results, preserving their revisions,
-domains, hypotheses, constraints and asymptotic regimes. Check both views
-agree. Include only published targets in shared verification records.
+Generate `index.json` as a directory to the collection indexes, and build
+object operations from the selected records. Keep the parameter bindings on
+each input and output. Build map summaries and `bounds.json` from the same
+results. Preserve revisions, domains, hypotheses, constraints, and asymptotic
+regimes. Use one instance key function across bound summaries, intervals,
+native candidates, and measurements. Include only published targets in
+shared verification records.
 
 Join each circuit to its algorithm and map, and each implementation to
 its circuit when present. Include external implementations even when they

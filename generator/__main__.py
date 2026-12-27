@@ -53,8 +53,8 @@ def main():
         inventory = decode(args.inventory.read_bytes()) if args.inventory else None
         require(not inventory or (policy and args.kernels), "Native inventory requires trust and kernels")
         proofs = decode(args.attestations.read_bytes()) if args.attestations else []
-        attest = {(x["reference"], x["revision"], x["declaration"], x["target"]) for x in proofs
-                  if x["outcome"] == "passed" and pinned(x["revision"]) and x.get("correspondence")}
+        from tools import publication
+        attest = publication.checked_attestations(proofs)
         previous, old = load_state(out)
         native = Native(inventory=inventory, trust=policy,
                         folder=args.inventory.resolve().parent if args.inventory else None)
@@ -85,7 +85,7 @@ def main():
         print("Building and validating v1 responses", flush=True)
         uid = uuid.uuid4().hex
         result = build(records, kinds, paths, lint, checked_nodes(args.proof_graphs), attest,
-                       lint.load(db / "vocabulary/terms.yml"), native, old, uid, contract)
+                       lint.load(db / "vocabulary/terms.yml"), native, old, uid, contract, publication)
         require(all(inputs[k] == v for k, v in sources().items()), "Sources moved during build")
         manifest = stage(out, contract, previous, old, *result, inputs, uid, datetime.now(timezone.utc))
         print("Built", uid, "in", out)

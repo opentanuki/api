@@ -6,7 +6,7 @@ import re
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from .bounds import instance
+from .bounds import instance, specialization
 from .common import decode, digest, encode, inside, pinned, require
 
 
@@ -116,7 +116,7 @@ class Native:
                             and guarantee["scope"] == {"kernel": kid, "artifact": sha, "dtype": row["dtype"]}
                             and guarantee in self.inventory.get("reviewed_guarantees", []),
                             "Unreviewed guarantee")
-                row["instance"] = instance(m["map"], params(live, m))
+                row["instance"] = instance(m["map"], specialization(live[m["map"]], params(live, m)))
                 self.rows[m["map"]].append(row)
 
     def for_map(self, mapping, live):
@@ -126,7 +126,9 @@ class Native:
                 continue
             m = self.manifests[key]
             c, a = live[m["circuit"]], live[m["algorithm"]]
-            fixed = params(live, m)
+            bindings = params(live, m)
+            fixed = specialization(mapping, bindings)
+            domain = c.get("domain", a.get("domain", bindings.get(mapping.get("base_ring"))))
             require(not m.get("placeholder_references") and m["map"] == mapping["id"] and
                     len(m["input_dimensions"]) == len(mapping["inputs"]), f"Invalid manifest {key}")
             conditions = {k: m[k] for k in ("nonvanishing", "input_domain", "fallback") if k in m}
@@ -143,7 +145,7 @@ class Native:
                                     artifacts=sorted(self.by_kernel[kid], key=lambda x: x["sha256"])))
             candidates.append(dict(id=key, slug=live[key]["slug"], algorithm=a["id"], circuit=c["id"],
                                    circuit_revision=c["_meta"]["revision"], parameters=fixed,
-                                   domain=c.get("domain", a.get("domain")), basis=m.get("basis"),
+                                   domain=domain, basis=m.get("basis"),
                                    input_dimensions=m["input_dimensions"], output_dimension=m["output_dimension"],
                                    layouts=layouts(m), data_types=sorted(m["symbols"]), kernels=kernels,
                                    conditions=conditions, batched=m["batched"], default=m.get("default", False),

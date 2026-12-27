@@ -65,10 +65,9 @@ establish that a mathematical value is unknown.
 | Path | Contents |
 |---|---|
 | `manifest.json` | Current update, source commits, counts and snapshot location. |
-| `index/collections.json` | Collection names and paths to their indexes. |
-| `index/{collection}.json` | Slugs, aliases and identifiers for one collection, such as `index/maps.json`. |
+| `index.json` | Collection names and paths to their indexes. |
+| `index/{collection}.json` | Slugs, aliases, and identifiers for one collection, such as `index/maps.json`. |
 | `schemas/{name}.schema.json` | JSON Schema 2020-12 for one v1 document type. |
-| `index.json` | Identifiers, names, slugs, and aliases, by collection. |
 | `domains.json` | Domains of scalars, keyed by identifier. |
 | `models.json` | Models of computation, keyed by identifier and then by version. |
 | `measures.json` | Measures of cost, keyed by identifier and then by version. |
@@ -98,18 +97,21 @@ establish that a mathematical value is unknown.
 
 ### HTTP and schemas
 
-Clients can start with a single collection index. It uses the same keys
-as the combined index, restricted to one collection. Send a cached ETag
-in `If-None-Match` when available. On HTTP 304 reuse the cached body.
-Public hosts should allow cross-origin GET and HEAD without credentials,
-expose ETag and allow `If-None-Match` in preflight requests. On hosts with
-no validators, compare manifest update IDs after cache revalidation.
+Clients can start with a single collection index. The root index lists its
+relative path. Mutable responses should send `Cache-Control: no-cache` so
+clients revalidate cached content. Send a cached ETag in `If-None-Match`.
+On HTTP 304, reuse the cached body. Public hosts should allow cross-origin
+GET and HEAD without credentials and send `Access-Control-Allow-Origin: *`.
+Expose ETag and allow `If-None-Match` in preflight requests. On hosts without
+validators, compare manifest update IDs after cache revalidation.
 
 Record schemas use the singular collection name, such as `map`. Retired
 records use `retired`. A series of model or measure versions uses `models`
 or `measures`. The map files use `bounds`, `candidates` and `performance`.
 Artifact envelopes use `envelope` and their decoded contents use `descriptor`.
-`index/collections.json` uses `directory`, other indexes use `index`.
+The root `index.json` uses `directory`, and collection indexes use `index`.
+The versioned schemas define the public wire format independently of the
+database's record schemas.
 An individual change uses `change`, the compressed snapshot uses `snapshot`
 after decompression, and other JSON tables use their filename stem.
 
@@ -188,10 +190,7 @@ finds this value and its proof by reading these files in order.
 
 | File | What to read |
 |---|---|
-| `index/collections.json` | Collection names and paths to their indexes. |
-| `index/{collection}.json` | Slugs, aliases and identifiers for one collection, such as `index/maps.json`. |
-| `schemas/{name}.schema.json` | JSON Schema 2020-12 for one v1 document type. |
-| `index.json` | `objects.quaternions` gives `O000004`, and the entry for `real-numbers` in `domains` gives `D000001`. |
+| `index/objects.json` and `index/domains.json` | `slugs.quaternions` gives `O000004`, and `slugs.real-numbers` gives `D000001`. |
 | `objects/O000004.json` | `_meta.operations.multiplication` lists the product map `M000001`. |
 | `maps/M000001.json` | `_meta.results` includes the exact rank 8 over `D000001` under the model `MOD000001` and the measure `MEAS000001`, both at version 1. |
 | `results/R000003.json` | The statement and evidence identify the sources, the Lean declaration, and the verification `V000002`. |
@@ -205,10 +204,7 @@ order.
 
 | File | What to read |
 |---|---|
-| `index/collections.json` | Collection names and paths to their indexes. |
-| `index/{collection}.json` | Slugs, aliases and identifiers for one collection, such as `index/maps.json`. |
-| `schemas/{name}.schema.json` | JSON Schema 2020-12 for one v1 document type. |
-| `index.json` | `objects.elementary-abelian-groups` gives `O000704`, and the entry for `finite-field-2` in `domains` gives `D000003`. |
+| `index/objects.json` and `index/domains.json` | `slugs.elementary-abelian-groups` gives `O000704`, and `slugs.finite-field-2` gives `D000003`. |
 | `objects/O000704.json` | `_meta.incoming` lists `O000009`, the group algebras of the elementary abelian 2-groups, with the type `algebra-of`. |
 | `objects/O000009.json` | `_meta.operations.multiplication` lists the product map `M000015`, the dyadic convolution. |
 | `maps/M000015.json` | `_meta.results` includes the exact value 16 over `D000003` for `n = 4`, under the model `MOD000002` and the measure `MEAS000002`, both at version 1. |
@@ -219,21 +215,23 @@ it in `_meta.incoming`.
 
 ## Finding records
 
-The index `index.json` maps the canonical slugs of each collection, such as
-`quaternion-multiplication`, to identifiers. Since not every record has a slug,
-`ids` lists every published identifier with its collection, its name or title,
-its status if it is retired, and, for a problem, its map, while `aliases` maps
-other names to arrays of candidate identifiers. The following excerpt shows the
-entries for quaternion multiplication.
+The root `index.json` maps collection names to paths under `collections`.
+Each collection index contains `collection`, `slugs`, `ids`, and `aliases`.
+The `slugs` table maps canonical slugs to identifiers. The `ids` table
+includes each published identifier with its collection, name or title,
+retirement status when applicable, and map for a problem. The `aliases`
+table maps other names to arrays of candidate identifiers. This excerpt is
+from `index/maps.json`.
 
 ```json
 {
-  "maps": {"quaternion-multiplication": "M000001"},
+  "collection": "maps",
+  "slugs": {"quaternion-multiplication": "M000001"},
   "ids": {
     "M000001": {"collection": "maps", "name": "Quaternion multiplication"}
   },
   "aliases": {
-    "maps": {"Hamilton product": ["M000001"]}
+    "Hamilton product": ["M000001"]
   }
 }
 ```
@@ -249,16 +247,13 @@ with it.
 
 ## Reading records
 
-Published records keep the field names and meanings of the [database
-schemas](https://github.com/opentanuki/database/tree/main/schemas). The API adds
-generated fields under `_meta`, which spare a client from computing relations
-that would otherwise require reading every record, such as the maps that use an
-object. Every record has `_meta.revision` and `_meta.changed` and may have
-`_meta.website`, its page on the website, and the other generated fields are the
-following.
+The versioned v1 schemas define the published records. Every record has
+`_meta.revision` and `_meta.changed`. The other generated fields describe
+relationships such as the maps that use an object.
 
 | Record | Additional fields under `_meta` |
 |---|---|
+| Domain | `facts` lists implied types, and `belongs_to` lists the domains that cover it. |
 | Family | `families` and `objects` list the immediate subfamilies and the direct members. |
 | Object | `maps` lists the maps that use the object, `operations` groups its defining operations by name, and `incoming` lists the relationships that other objects state about it. |
 | Map | `arity` counts the independent inputs, `objects` lists the associated objects, `results` holds the result summaries, `problems` maps problem identifiers to their records, and `algorithms`, `circuits`, `implementations`, `kernels`, `software`, and `benchmarks` list the records for the map. |
@@ -338,6 +333,7 @@ them. This example assumes revision 1 of `R000003`.
 {
   "id": "R000003",
   "revision": 1,
+  "instance": "M000001",
   "domain": "D000001",
   "assumptions": [{"parameter": "R", "predicate": "field"}],
   "model": {"id": "MOD000001", "version": 1},
@@ -348,9 +344,10 @@ them. This example assumes revision 1 of `R000003`.
 ```
 
 The map's problems are embedded under `_meta.problems`, keyed by identifier.
-The smaller `maps/{id}/bounds.json` contains `map` (ID), `revision` (map
-revision) and `results` (the same array as `_meta.results`). Each summary
-also carries the result's `revision`. Follow the result ID for evidence.
+The `maps/{id}/bounds.json` file contains the map ID and revision, the same
+`results` array as `_meta.results`, an `instances` object keyed by instance
+identifier, and the precomputed `intervals`. Each result summary carries its
+own `revision`. Follow its result ID for evidence.
 
 ### Instances and intervals
 
@@ -365,8 +362,17 @@ can be compared over multiple fields. A general result can contribute to
 a more specific interval.
 
 `vocabulary.json` gives direct type implications in `implies`.
-`domains.json` includes each domain's characteristic when known,
-the implied types in `_meta.facts` and the domain IDs that apply in
+Its `predicate_semantics` table gives the subject, operation, and
+operands of each assumption predicate. The operations `eq`, `ne`,
+`lt`, `le`, `gt`, and `ge` compare the subject with `value`.
+`remainder-equals` compares the integer remainder modulo `modulus`
+with `value`. Domain operations use the domain identifiers, known
+characteristic, or facts in `domains.json`. A predicate that needs
+information beyond these fields remains conditional. In particular,
+`requires-review` needs an explicit assessment of the condition.
+
+Each record in `domains.json` gives the characteristic when known,
+the implied types in `_meta.facts`, and the covering domains in
 `_meta.belongs_to`. For example, the field of four elements belongs to
 the class of fields of characteristic two.
 
@@ -391,7 +397,7 @@ combining files. On mismatch refresh both or use the current snapshot.
 #### Kernel candidates
 
 `maps/{id}/kernels.json` groups candidates in an `implementations` array.
-Each item gives `id`, `slug`, `algorithm`, `circuit`, `circuit_revision`, `domain`, `parameters`,
+Each item gives `id`, `slug`, `algorithm`, `circuit`, `circuit_revision`, `instance`, `domain`, `parameters`,
 `basis`, `input_dimensions`, `output_dimension`, `layouts`, `data_types`,
 `batched`, `conditions`, `default` and `kernels`. Dimensions count coefficients
 in map input order. Conditions include restrictions such as a nonzero divisor.
@@ -414,7 +420,7 @@ stability can come from separate runs. Each row links to its `benchmark` ID.
 
 | Fields | Meaning |
 |---|---|
-| `kernel`, `artifact`, `dtype`, `layout` | Kernel ID, library SHA-256, precision and memory layout. |
+| `instance`, `kernel`, `artifact`, `dtype`, `layout` | Map instance, kernel ID, library SHA-256, precision, and memory layout. |
 | `platform`, `protocol`, `workload` | OS, architecture and CPU model, procedure and input distribution. |
 | `batch_size` | Evaluations per call. A study covering several sizes declares its range. |
 | `timing` | `mean_ns_per_element`, `median_ns_per_element` and `samples` for complete map evaluations. |
