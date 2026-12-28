@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .leaders import project
+from .schemas import VERSION
 from .common import decode, digest, encode, inside, require
 
 
@@ -40,7 +42,8 @@ def write(root, path, raw):
     dest.write_bytes(raw)
 
 
-def stage(output, contract, state, old, files, tables, stats, changes, inputs, update, now, *, incremental=False):
+def stage(output, contract, state, old, files, tables, stats, changes, inputs, update, now, *,
+          incremental=False, leader_delta=None):
     prefix = "." + output.name + "-build-"
     old_root = output.resolve() if output.is_symlink() else None
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -78,6 +81,29 @@ def stage(output, contract, state, old, files, tables, stats, changes, inputs, u
         refresh = [p for p, v in files.items() if v != old.get(p)]
         for path, data in files.items():
             stage_file(path, encode(data))
+        # Leaders are a separately refreshable projection outside the immutable snapshot.
+        for path, kernels in files.items():
+            if not (path.startswith("maps/") and path.endswith("/kernels.json")):
+                continue
+            base = path.removesuffix("kernels.json")
+            target = base + "leaders.json"
+            before = None
+            if leader_delta is not None and path in old:
+                source = inside(old_root, target)
+                if kernels == old[path] and not leader_delta.get(kernels["map"]):
+                    try:
+                        os.link(source, root / target)
+                    except OSError:
+                        shutil.copyfile(source, root / target)
+                    continue
+                before = decode(source.read_bytes())
+                require(before["selection_id"] == old[path]["selection_id"], "Stale leaderboard")
+            rows = (leader_delta.get(kernels["map"], []) if before else
+                    files[base + "performance.json"]["measurements"])
+            board = project(kernels, rows, before)
+            if not before:
+                contract.check("leaders", board)
+            stage_file(target, encode(board))
         for path, source in tables.items():
             stage_file(path, source.read_bytes())
         log = dict(**attrs, **changes, refresh=sorted(refresh), remove=sorted(old.keys() - files.keys()))
@@ -111,7 +137,7 @@ def stage(output, contract, state, old, files, tables, stats, changes, inputs, u
         raw = gzip.compress(encode(doc), compresslevel=5, mtime=0)
         path = f"snapshots/{update}/catalogue.json.gz"
         write(root, path, raw)
-        manifest = dict(**inputs, **attrs, api_version="1.0.0", publication_policy="lean-verified",
+        manifest = dict(**inputs, **attrs, api_version=VERSION, publication_policy="lean-verified",
                         statistics=stats, snapshot=dict(url=path, size_bytes=len(raw), sha256=digest(raw)))
         write(root, "manifest.json", encode(contract.check("manifest", manifest)))
         root.chmod(0o755)

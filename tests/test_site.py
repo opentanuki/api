@@ -50,6 +50,7 @@ class Catalogue(unittest.TestCase):
         cls.manifest, cls.files = load_state(cls.root)
 
     def test_snapshot(self):
+        self.assertEqual(self.manifest["api_version"], "1.0.0")
         for name, data in self.files.items():
             self.assertEqual((self.root / name).read_bytes(), encode(data), name)
         changes = json.loads((self.root / "changes.json").read_text())
@@ -88,6 +89,9 @@ class Catalogue(unittest.TestCase):
             pair = [dict(self.files[f"maps/{mid}/{name}.json"]) for name in ("kernels", "performance")]
             keys = [index.pop("selection_id") for index in pair]
             self.assertEqual(keys, [digest(rfc8785.dumps(pair))]*2)
+            board = json.loads((self.root / f"maps/{mid}/leaders.json").read_bytes())
+            self.assertEqual((mid, pair[0]["revision"], keys[0]),
+                             (board["map"], board["revision"], board["selection_id"]))
             for row in pair[1]["measurements"]:
                 self.assertIn(row["instance"], bounds["instances"])
             for impl in pair[0]["implementations"]:

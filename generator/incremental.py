@@ -14,6 +14,8 @@ class Append:
     passed: dict
     native: bool
     proofs: bool
+    registry_unchanged: bool = False
+    registry_append: bool = False
 
 
 def generator_version():
@@ -44,15 +46,20 @@ def prepare(out, batch, previous, inputs, publication, full=False, append_only=F
     data = dict(generator=version, files=batch.files, rules=batch.policy, passed=passed)
     plan = None
     if reuse:
+        if "inventory" in saved:
+            data["inventory"] = saved["inventory"]
         if "registry" in saved:
             data["registry"] = saved["registry"]
 
         def unchanged(*names):
             return all(inputs[k] == previous[k] for k in names)
-        native = (unchanged("kernels_revision", "native_index", "trust_revision")
-                  and not any(batch.sources[k][0] in ("implementation", "kernel", "benchmark") for k in added))
+        additions = {batch.sources[k][0] for k in added}
         proofs = unchanged("proof_graphs_revision", "attestations_revision")
-        plan = Append(added, passed, native, proofs)
+        same_registry = unchanged("kernels_revision") and (
+            not inputs["kernels_revision"] or not additions.intersection({"implementation", "kernel"}))
+        native = (same_registry and unchanged("native_index", "trust_revision")
+                  and additions.isdisjoint({"kernel", "implementation", "benchmark"}))
+        plan = Append(added, passed, native, proofs, same_registry, same_registry)
     return plan, (path, data)
 
 
@@ -105,7 +112,11 @@ def check_response(contract, schema, current, prior):
         if ({k: v for k, v in current.items() if k != "_meta"}
                 == {k: v for k, v in prior.items() if k != "_meta"}):
             return contract.check_metadata(schema, current, prior)
-    if schema == "index" and prior:
+    if schema in ("performance", "candidates") and prior:
+        field = "measurements" if schema == "performance" else "implementations"
+        seen = {encode(row) for row in prior[field]}
+        contract.check(schema, dict(current, **{field: [r for r in current[field] if encode(r) not in seen]}))
+    elif schema == "index" and prior:
         changed = dict(current)
         for field in ("ids", "slugs", "aliases"):
             changed[field] = {k: v for k, v in current[field].items() if prior[field].get(k) != v}
@@ -124,6 +135,8 @@ def registry(folder, kernels, source, plan, receipt, append_only):
     prior = data.get("registry")
     if plan and plan.native:
         return {}
+    if plan and plan.registry_unchanged and prior is not None:
+        return {row["id"]: row for _, row in prior.values()}
     entries = {}
     for p in sorted((folder / "kernels").glob("*/*/implementation.yml")):
         name = p.parent.relative_to(folder).as_posix()
@@ -133,6 +146,8 @@ def registry(folder, kernels, source, plan, receipt, append_only):
         entries[name] = old if old and old[0] == sha else [sha, safe_load(raw)]
     delta = prior is not None and all(entries.get(p) == v for p, v in prior.items())
     require(delta or not append_only, "Registry changed outside the append batch")
+    if plan:
+        plan.registry_append = delta
     selected = [(p, row) for p, (_, row) in entries.items() if not delta or p not in prior]
     errors = kernels.compare(source, folder, entries=selected, added=plan.added if delta else None)
     require(not errors, "\n".join(errors[:20]))

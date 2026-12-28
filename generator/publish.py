@@ -99,6 +99,10 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
             if kinds[key] == "kernel" and key not in retired:
                 row["_meta"]["artifacts"] = previous[key]["_meta"]["artifacts"]
     else:
+        # Reused navigation may contain artifacts invalidated by the new trust policy.
+        for key, row in live.items():
+            if kinds[key] == "kernel" and key not in retired:
+                row["_meta"]["artifacts"] = []
         native.attach(live, emit, contract)
     groups = defaultdict(dict)
     stats = {name: dict(current=0, retired=0) for name in lint.DIRECTORIES.values()}
@@ -156,27 +160,36 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
         if kind != "map" or k in retired:
             continue
         base = f"maps/{key}/"
-        if plan and plan.native and before:
-            if meta["changed"] != update:
+        reuse_candidates = plan and (plan.native or (
+            native.prior is not None and key not in native.touched
+            and plan.added.isdisjoint(meta["implementations"]) and plan.added.isdisjoint(meta["kernels"])))
+        shared = dict(map=key, revision=meta["revision"])
+        pending = native.delta.get(key, ())
+        if reuse_candidates and before:
+            candidates = old[base + "kernels.json"]["implementations"]
+            measurements = old[base + "performance.json"]["measurements"]
+            if pending:
+                measurements = sorted(measurements + pending, key=encode)
+            if meta["changed"] != update and not pending:
                 for name in ("bounds.json", "kernels.json", "performance.json"):
                     files[base + name] = old[base + name]
                 continue
-            candidates = old[base + "kernels.json"]["implementations"]
-            measurements = old[base + "performance.json"]["measurements"]
         else:
             candidates, measurements = native.for_map(r, live)
-        for candidate in candidates:
-            instances[key][candidate["instance"]] = candidate["parameters"]
-        instances[key].setdefault(key, {})
-        for entry in r.get("featured_specializations", []):
-            fixed = specialization(r, entry.get("parameters", {}))
-            instances[key][instance(key, fixed)] = fixed
-        shared = dict(map=key, revision=meta["revision"])
-        best = intervals(r, domains, list(instances[key].values()), lint.checks.number)
-        require(all(row["instance"] in instances[key] for row in measurements),
+        if reuse_candidates and before and meta["changed"] != update:
+            bounds = files[base + "bounds.json"] = old[base + "bounds.json"]
+        else:
+            for candidate in candidates:
+                instances[key][candidate["instance"]] = candidate["parameters"]
+            instances[key].setdefault(key, {})
+            for entry in r.get("featured_specializations", []):
+                fixed = specialization(r, entry.get("parameters", {}))
+                instances[key][instance(key, fixed)] = fixed
+            best = intervals(r, domains, list(instances[key].values()), lint.checks.number)
+            bounds = dict(**shared, instances=instances[key], results=meta["results"], intervals=best)
+            emit(base + "bounds.json", "bounds", bounds)
+        require(all(row["instance"] in bounds["instances"] for row in pending),
                 f"{key}: performance row without a candidate instance")
-        emit(base + "bounds.json", "bounds", dict(**shared, instances=instances[key],
-                                                results=meta["results"], intervals=best))
         kernels = dict(**shared, implementations=candidates)
         perf = dict(**shared, measurements=measurements)
         token = digest(rfc8785.dumps([kernels, perf]))

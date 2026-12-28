@@ -79,6 +79,7 @@ establish that a mathematical value is unknown.
 | `maps/{id}/bounds.json` | Result summaries for one map, with hypotheses and supporting IDs. |
 | `maps/{id}/kernels.json` | Native candidates for the map, grouped by implementation. |
 | `maps/{id}/performance.json` | Comparable timing and error measurements for those candidates. |
+| `maps/{id}/leaders.json` | Native winners by benchmark profile and optional website reference picks. |
 | `results/{id}.json` | One claim with its hypotheses, evidence and dependencies. |
 | `questions/{id}.json` | Question about a measure and the theorems that address it. |
 | `theorems/{id}.json` | Statement, scope, answer and evidence for one theorem. |
@@ -107,7 +108,7 @@ validators, compare manifest update IDs after cache revalidation.
 
 Record schemas use the singular collection name, such as `map`. Retired
 records use `retired`. A series of model or measure versions uses `models`
-or `measures`. The map files use `bounds`, `candidates` and `performance`.
+or `measures`. The map files use `bounds`, `candidates`, `performance` and `leaders`.
 Artifact envelopes use `envelope` and their decoded contents use `descriptor`.
 The root `index.json` uses `directory`, and collection indexes use `index`.
 The versioned schemas define the public wire format independently of the
@@ -149,14 +150,15 @@ snapshot can return HTTP 404 even when its associated records still exist.
 Current paths can change between requests. For a consistent bulk read,
 verify the size and digest of the snapshot in the manifest before decoding.
 It contains a JSON object with `update` and `files`, keyed by relative API
-path, including all records, retired records, lookup tables, map indexes
-and referenced artifact descriptors. Census files, native libraries,
+path, including all records, retired records, lookup tables, map indexes (except independent leaderboards)
+and referenced artifact descriptors. Census files, leaderboards, native libraries,
 change logs and the manifest are separate. Snapshots remain available for
 one day after replacement. If one expires, read the manifest again.
 
 Clients ignore unfamiliar descriptive fields. An unknown execution
-requirement makes a candidate ineligible. Additive format changes advance
-the minor version. Incompatible changes use a new base path such as `/v2/`.
+requirement makes a candidate ineligible. The API stays at `1.0.0` through the
+first public release. After release, additive format changes advance the
+minor version. Incompatible changes use a new base path such as `/v2/`.
 
 ### The manifest
 
@@ -433,6 +435,67 @@ an undefined error. A missing or undefined observation cannot count as zero
 or certify a tolerance. A measured maximum applies only to the tested inputs.
 A proved bound must cover the computation, including precision, rounding
 behavior and any restrictions on inputs.
+
+#### Leaderboards
+
+`maps/{id}/leaders.json` gives the winners for one map without
+a scan of its candidates or measurements. Check `map`, `revision` and
+`selection_id` against `kernels.json` before using a native pick. This small
+file can change independently of the catalogue. It has its own ETag and
+is outside the snapshot and change log. Revalidate it directly on refresh
+even when the manifest is unchanged. The selection ID identifies the
+underlying catalogue files, not a version of the winners.
+
+Each value of `profiles` contains a `profile` and its `leaders`. Treat the
+profile key as opaque. Match the instance, scalar domain, basis, dimensions,
+conditions, platform (including CPU), precision, layout, batch size,
+protocol and workload exactly. Different backends can compete on that
+profile. Prefer the following lookups for unconstrained requests.
+
+| Python strategy | Key in `leaders` | Lower score wins |
+|---|---|---|
+| `fastest` | `["fastest"]` | Median nanoseconds per evaluation from a dedicated run |
+| `most-accurate` | `["most_accurate"][metric][normalization]` | Maximum observed error on the stated workload |
+
+A winner gives `algorithm`, `circuit`, `implementation`, `kernel`, `backend`,
+`artifact`, `benchmark` and `score`. Ties use kernel ID, artifact digest
+and then benchmark ID. A missing key means insufficient data. Neither
+null scores nor undefined errors win. An empty `profiles` object is valid.
+
+For example, given a decoded response and the key of a matching profile,
+Python can read two kernel IDs directly.
+
+```python
+leaders = board["profiles"][profile_id]["leaders"]
+fastest = leaders["fastest"]["kernel"]
+accurate = leaders["most_accurate"]["relative-l2"]["l2"]["kernel"]
+```
+
+The API repository also provides `generator.leaders.select(board, strategy,
+profile_id=...)`. Supply `metric` and `normalization` for accuracy. The
+helper returns the entire pick and raises `LookupError` for missing data.
+Before execution, check compatibility, revocations and signature as below.
+If the winner is ineligible or the request includes tolerances or additional
+filters, use the detailed candidates and measurements to rank eligible
+alternatives. A leaderboard alone cannot establish a tolerance.
+
+The separate `reference` field is null until a website profile is imported.
+Its `profile` describes the website's machine and experiment. Its `leaders`
+are keyed directly by `fastest` and `most_accurate`, with the same IDs as
+the site. Scores are median nanoseconds per evaluation and maximum observed
+relative error over the site's defined samples. These picks retain the
+source revision and report digests. They have no signed artifact binding.
+They can identify the site's selected implementation and backend, including
+for a shared runner, but cannot authorize a download or establish the
+fastest implementation on a user's CPU.
+
+```python
+from generator.leaders import select
+
+pick = select(board, "most-accurate", reference=True)
+kernel_id = pick["kernel"]
+implementation_id = pick["implementation"]
+```
 
 #### Selecting a kernel in Python
 

@@ -205,6 +205,64 @@ Use RFC 8785 canonical JSON and reject nonfinite numbers. Insert this digest in 
 when candidates, artifacts, costs, conditions or measurements change.
 Include referenced circuit revisions in the candidate data for this purpose.
 
+## Publishing a leaderboard
+
+Build v1 once with the ordinary generator to initialize the new schemas,
+per-map files and checkpoint. Each map has a small `leaders.json` beside
+`kernels.json`. There are two ways to update this file independently.
+Run either command against the trusted build tree before deployment.
+Use `--output` for a nondefault v1 symlink.
+
+```sh
+# Copy the website's current picks for one map.
+python -m generator.leaderboard --map M000001 --website ../opentanuki.com/content/measurements
+
+# Compete new, trusted measurements of already published signed builds.
+python -m generator.leaderboard --map M000001 --report new-rows.json
+```
+
+The website importer reads the map's profile and at most two winning
+files, then resolves changed picks against the published kernel records.
+Use a consistent website checkout. The site owns its comparison and tie
+rules. A reference pick never enters the native ranking.
+
+A report is a JSON array in the same normalized format as the inventory
+reports. Supply only new observations for this map. The benchmark and
+signed exports must already be published. The routine reads the current
+leaderboard, that map's candidate index and one record per distinct
+submitted kernel. It checks only the new rows. It does not open the
+database, previous reports, binary files or the full snapshot. Each
+eligible score competes only with its current winner. File I/O still scales
+with the size of the selected map's index and profiles.
+
+Use protocol `dedicated` or `dedicated/<protocol-id>` only for dedicated
+timings. A non-dedicated `run_kind` always excludes timing. Use distinct
+protocol and workload identifiers whenever the experiments differ.
+Positive medians and defined maximum errors with zero undefined samples
+can compete independently. Supply guarantees through the ordinary builder.
+
+Both commands use the publisher lock. A failed batch leaves the published
+file alone. A losing batch does not rewrite it. Deploy only the changed
+`maps/{id}/leaders.json` for a standalone refresh. Keep the output tree
+private to the publisher and serve copies read-only. Like the catalogue
+checkpoint, the current leaderboard is trusted build state.
+
+The ordinary generator also computes native winners from the inventory.
+Keep the complete reports in the inventory for durable history, detailed
+queries and disaster recovery. Append new report and artifact descriptors
+at the ends of their arrays. With compatible checkpoints, the publisher
+reuses verified exports and old measurements and scores only additions.
+A fast update can precede inventory ingestion. Replaying identical scores
+does not change the winners. Compatible catalogue appends preserve the
+website picks and fast updates, including across a change in map revision.
+
+A correction or removal is not a new observation. For superseded scores,
+trust changes or incompatible inputs, rebuild from the authoritative
+inventory with `--full` and rerun the website import. A fresh build drops
+standalone picks absent from its inputs. The independent leaderboard is
+outside the catalogue snapshot and change log. Clients revalidate its URL
+directly. A normal catalogue publication still serializes the full snapshot.
+
 ## Retiring records and computing revisions
 
 A build compares its selection with the previous publication. A published record
@@ -219,7 +277,7 @@ revision and change ID. Start revisions at 1. Increment changed records
 once, including newly retired ones, and set `_meta.changed` to the update
 ID. Compute result revisions before map summaries. Keep unchanged files
 byte-identical. Include derived path changes in `refresh` and `remove`,
-even when no records changed. Exclude the manifest, snapshots and change
+even when no records changed. Exclude independent leaderboards, the manifest, snapshots and change
 logs from their own change lists.
 
 ## Checking and deploying

@@ -26,6 +26,7 @@ class AppendPublication(unittest.TestCase):
         fixture = module.CatalogueGraph()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        self.fixture = fixture
         self.db = fixture.root
         from tools.lint import load
         terms = load(DB / "vocabulary/terms.yml")
@@ -64,10 +65,11 @@ class AppendPublication(unittest.TestCase):
                      runs=[dict(date="2026-12-25", origin="opentanuki", outcome="passed")])
             self.write(f"verifications/{vid}.yml", v)
 
-    def publish(self, n, mode=None):
+    def publish(self, n, mode=None, extra=()):
         from tools import lint
         args = ["generator", "--database", str(self.db), "--proof-graphs", str(self.root),
                 "--output", str(self.out), "--cache", str(self.cache)]
+        args.extend(extra)
         if mode:
             args.append(mode)
         def revision(path, provided):
@@ -149,3 +151,86 @@ class AppendPublication(unittest.TestCase):
         path.unlink()
         with self.assertRaises(ValueError):
             registry(self.root, kernels, fixture.RECORDS, plan, receipt, True)
+
+    def test_inventory_append_reuses_verified_exports_and_scores(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from generator.common import digest, encode
+        from generator import native, leaders
+        if __package__:
+            from .test_generator import b64
+            from .test_leaders import measurement
+        else:  # unittest discover -s tests
+            from test_generator import b64
+            from test_leaders import measurement
+        from tools import lint
+        f = self.fixture
+        f.add_kernels()
+        folder = "kernels/square/direct"
+        f.impl.update(source=dict(reference="P001974", path=folder))
+        f.data["references/P001974.yml"] = lint.load(DB / "references/P001974.yml")
+        manifest = dict(id="I000001", map="M000002", algorithm="A000001", circuit="C000001",
+                        abi_version=3, input_dimensions=[4], output_dimension=4, layout="rows",
+                        batched=True, symbols={"float64": "square"}, variants={})
+        exports = []
+        for i, backend in enumerate(("avx2", "avx512f"), 1):
+            kid = f"K{i:06}"
+            k = f.data[f"kernels/{kid}.yml"]
+            k["abi_version"] = 3
+            k["source"]["path"] = folder + "/" + backend + ".c"
+            manifest["variants"][backend] = dict(kernel=kid, requires=[backend], architecture="x86_64",
+                                                  source=backend+".c", fused_multiply_add=False)
+            exports.append(dict(map="M000002", algorithm="A000001", circuit="C000001", implementation="I000001",
+                                kernel=kid, requires=[backend], dtype="float64", layout="rows", symbol="square"))
+        for path, data in f.data.items():
+            self.write(path, data)
+        (self.root / folder).mkdir(parents=True)
+        (self.root / folder / "implementation.yml").write_bytes(encode(manifest))
+        key = Ed25519PrivateKey.generate()
+        trust = dict(keys={"test": b64(key.public_key().public_bytes_raw())}, revocations=dict(keys=[], artifacts=[]))
+        (self.root / "trust.json").write_bytes(encode(trust))
+        lib = self.root / "lib.so"
+        lib.write_bytes(b"abc")
+        sha = digest(b"abc")
+        payload = encode(dict(sha256=sha, size_bytes=3, format="so", os="linux", architecture="x86_64",
+                              url="https://github.com/opentanuki/kernels/releases/download/test/lib.so",
+                              source_revision="a"*40, abi_version=3, exports=exports))
+        env = dict(key_id="test", payload=b64(payload), signature=b64(key.sign(payload)))
+        inventory = dict(artifacts=[dict(file=lib.name, envelope=env)], reports=[])
+        args = ["--kernels", str(self.root), "--trust", str(self.root / "trust.json"),
+                "--inventory", str(self.root / "inventory.json")]
+
+        def submit(n):
+            data = encode([measurement(n, 4-n, n*1e-16, instance="M000002", artifact=sha)])
+            report = self.root / f"{n}.json"
+            report.write_bytes(data)
+            inventory["reports"].append(dict(file=report.name, sha256=digest(data)))
+            (self.root / "inventory.json").write_bytes(encode(inventory))
+
+        submit(1)
+        self.publish(1, extra=args)
+        submit(2)
+        with ExitStack() as stack:
+            from generator import publish
+            for obj, field in ((native, "verify"), (lint, "check_record"), (native.Native, "for_map"),
+                               (publish, "intervals")):
+                stack.enter_context(patch.object(obj, field, side_effect=AssertionError(field)))
+            check = stack.enter_context(patch.object(native, "measurements", wraps=native.measurements))
+            score = stack.enter_context(patch.object(leaders, "add", wraps=leaders.add))
+            _, warm = self.publish(2, "--append-only", args)
+            self.assertEqual(check.call_count, 1)
+            self.assertEqual(score.call_count, 1)
+        path = self.out / "maps/M000002/leaders.json"
+        board = json.loads(path.read_bytes())
+        entry, = board["profiles"].values()
+        self.assertEqual(entry["leaders"]["fastest"]["kernel"], "K000002")
+        self.assertEqual(entry["leaders"]["most_accurate"]["relative-l2"]["l2"]["kernel"], "K000001")
+        self.assertEqual(self.publish(3, "--full", args)[1], warm)
+        self.assertEqual(json.loads(path.read_bytes()), board)
+        inventory["reports"].pop()
+        (self.root / "inventory.json").write_bytes(encode(inventory))
+        with self.assertRaisesRegex(ValueError, "Native inputs changed"):
+            self.publish(4, "--append-only", args)
+        trust["revocations"]["artifacts"].append(sha)
+        (self.root / "trust.json").write_bytes(encode(trust))
+        self.publish(5, "--full", args)
+        self.assertEqual(json.loads(path.read_bytes())["profiles"], {})

@@ -24,6 +24,14 @@ def verify(envelope, trust, contract):
     return d
 
 
+def check_profile(row, artifact):
+    require(all(row["platform"][k] == artifact[k] for k in ("os", "architecture"))
+            and isinstance(row["platform"]["cpu"], str) and row["platform"]["cpu"]
+            and row["workload"] and isinstance(row["protocol"], str) and row["protocol"]
+            and type(row["batch_size"]) is int and row["batch_size"] > 0,
+            "Incompatible benchmark profile")
+
+
 def measurements(row):
     require(row.get("timing") or row.get("stability"), "Empty measurement")
     for key, fields in (("timing", ["mean_ns_per_element", "median_ns_per_element"]),
@@ -37,7 +45,8 @@ def measurements(row):
             require(v is None or (type(v) in (float, int) and math.isfinite(v) and v >= 0),
                     f"Invalid {field}")
         if key == "stability":
-            require(stats["metric"] and stats["normalization"] and
+            require(all(isinstance(stats[k], str) and stats[k] for k in ("metric", "normalization"))
+                    and type(stats["undefined"]) is int and
                     0 <= stats["undefined"] <= stats["samples"], "Missing accuracy metadata")
 
 
@@ -45,14 +54,60 @@ class Native:
     def __init__(self, manifests=(), inventory=None, trust=None, folder=None):
         self.manifests = dict(manifests)
         self.trust = trust or {"keys": {}, "revocations": {"keys": [], "artifacts": []}}
-        self.inventory = inventory or {}
+        self.inventory = dict(inventory or {})
         self.folder = folder
         self.by_kernel = defaultdict(list)
         self.rows = defaultdict(list)
+        self.delta = defaultdict(list)
+        self.prior = None
+        self.touched = set()
+        self.unbound = set()
+
+    def checkpoint(self, plan, receipt, previous, inputs, old, append_only):
+        """Only a trusted, prefix-preserving inventory can reuse signed exports and reports."""
+        data = receipt[1]
+        saved = data.get("inventory", {})
+        fields = ("artifacts", "reports", "reviewed_guarantees")
+        counts = {k: len(self.inventory[k]) for k in fields if k in self.inventory}
+        data["inventory"] = dict(counts=counts, unbound=[])
+        if not plan:
+            return
+        before = saved.get("counts", {})
+        prefix = {k: v for k, v in self.inventory.items() if k not in fields}
+        prefix.update({k: self.inventory[k][:n] for k, n in before.items() if k in self.inventory})
+        reusable = (plan.registry_append and inputs["trust_revision"] == previous["trust_revision"]
+                    and saved and (digest(encode(prefix)) if prefix else None) == previous["native_index"])
+        require(reusable or not append_only, "Native inputs changed outside the append batch")
+        if reusable:
+            self.prior = old
+            self.unbound.update(saved["unbound"])
+            for k in ("artifacts", "reports"):
+                self.inventory[k] = self.inventory.get(k, [])[before.get(k, 0):]
+
+    def restore(self, live, emit, published, available):
+        """Reconstruct export lookups from the verified snapshot, without opening binaries."""
+        for path, doc in self.prior.items():
+            if path.startswith("artifacts/"):
+                emit(path, "envelope", doc)
+            elif path.startswith("maps/") and path.endswith("/performance.json"):
+                self.rows[doc["map"]].extend(doc["measurements"])
+            elif path.startswith("maps/") and path.endswith("/kernels.json"):
+                for impl in doc["implementations"]:
+                    for kernel in impl["kernels"]:
+                        kid = kernel["id"]
+                        items = kernel["artifacts"]
+                        self.by_kernel[kid].extend(items)
+                        live[kid]["_meta"]["artifacts"] = [a["sha256"] for a in items]
+                        for a in items:
+                            sha = a["sha256"]
+                            published[sha] = a
+                            available.update((kid, sha, t, f) for t in a["data_types"] for f in a["layouts"])
 
     def attach(self, live, emit, contract):
         published = {}
         available = set()
+        if self.prior is not None:
+            self.restore(live, emit, published, available)
         revoked = self.trust["revocations"]
         for item in self.inventory.get("artifacts", []):
             env = item["envelope"]
@@ -64,11 +119,13 @@ class Native:
                 continue
             raw = inside(self.folder, item["file"]).read_bytes()
             require(len(raw) == d["size_bytes"] and digest(raw) == sha, "Wrong artifact bytes")
+            require(sha not in self.unbound, "Previously unbound measurements require a full rebuild")
             require(sha not in published, "Duplicate artifact")
             published[sha] = d
             emit(f"artifacts/{sha}.json", "envelope", env)
             for e in d["exports"]:
                 kid = e["kernel"]
+                self.touched.add(e["map"])
                 k = live[kid]
                 impl = live[k["implementation"]]
                 m = self.manifests[impl["id"]]
@@ -99,6 +156,7 @@ class Native:
             for row in decode(raw):
                 kid, sha = row["kernel"], row["artifact"]
                 if sha not in published:
+                    self.unbound.add(sha)
                     continue
                 require((kid, sha, row["dtype"], row["layout"]) in available, "Unmatched measurement")
                 k = live[kid]
@@ -106,9 +164,7 @@ class Native:
                 b = live[row["benchmark"]]
                 require(b["map"] == m["map"] and row["benchmark"] in k["_meta"].get("benchmarks", []),
                         "Benchmark does not cover this kernel")
-                require(all(row["platform"][x] == published[sha][x] for x in ("os", "architecture"))
-                        and row["platform"]["cpu"] and row["protocol"] and row["workload"],
-                        "Incompatible benchmark profile")
+                check_profile(row, published[sha])
                 measurements(row)
                 for guarantee in row.get("guarantees", []):
                     proof = live[guarantee["proof"]]
@@ -118,6 +174,7 @@ class Native:
                             "Unreviewed guarantee")
                 row["instance"] = instance(m["map"], specialization(live[m["map"]], params(live, m)))
                 self.rows[m["map"]].append(row)
+                self.delta[m["map"]].append(row)
 
     def for_map(self, mapping, live):
         candidates = []

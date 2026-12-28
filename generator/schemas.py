@@ -5,6 +5,7 @@ from referencing import Registry, Resource
 
 from .common import decode
 
+VERSION = "1.0.0"
 BASE = "https://api.opentanuki.com/v1/schemas/"
 S = {"type": "string", "minLength": 1}
 N = {"type": "integer", "minimum": 1}
@@ -60,10 +61,20 @@ def generate():
                parameters=O, domain=NULLABLE, basis={}, input_dimensions=array(N), output_dimension=N,
                layouts=array(S), data_types=array(S), batched={"type": "boolean"},
                conditions=O, default={"type": "boolean"}, kernels=array(variant))
+    winner = dict(kernel=S, implementation=S, circuit=S, algorithm=S, backend=S,
+                  score={"type": "number", "minimum": 0})
+    native = obj(**winner, artifact=D, benchmark=S)
+    reference = obj(**winner, kernels_revision=S, timing_digest=D, stability_digest=D, fingerprint=D)
+    scores = {"type": "object", "minProperties": 1, "properties": {
+        "fastest": native, "most_accurate": values(values(native))}}
+    profile = obj(instance=S, platform=O, protocol=S, workload={}, dtype=S, layout=S, batch_size=N,
+                  domain=NULLABLE, basis={}, input_dimensions=array(N), output_dimension=N, conditions=O)
     schemas.update(
+        leaders=obj(**pair, profiles=values(obj(profile=profile, leaders=scores)),
+                    reference={"anyOf": [{"type": "null"}, obj(profile=O, leaders=values(reference))]}),
         summary=obj(id=S, revision=N, instance=S, measure=O, model=O, relation=S),
         retired=obj(id=S, name=S, _meta=obj(revision=N, changed=S, retired=obj(status=S, reason=S))),
-        manifest=obj(**update, api_version={"const": "1.0.0"}, database_revision=S,
+        manifest=obj(**update, api_version={"const": VERSION}, database_revision=S,
                      api_revision=S, proof_graphs_revision=S, kernels_revision=NULLABLE,
                      native_index=NULLABLE, publication_policy={"const": "lean-verified"},
                      statistics=O, snapshot=obj(url=S, size_bytes=N, sha256=D),

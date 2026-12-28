@@ -59,7 +59,7 @@ def main():
         require(not inventory or (policy and args.kernels), "Native inventory requires trust and kernels")
         proofs = decode(args.attestations.read_bytes()) if args.attestations else []
         from tools import publication
-        previous, old = load_state(out)
+        previous = decode((out / "manifest.json").read_bytes()) if out.exists() else {}
         native = Native(inventory=inventory, trust=policy,
                         folder=args.inventory.resolve().parent if args.inventory else None)
         trust = native.trust
@@ -76,6 +76,7 @@ def main():
                 return
             require(not previous["kernels_revision"] or args.kernels, "Missing prior kernel registry")
             require(not previous["native_index"] or inventory, "Supply the native inventory")
+        _, old = load_state(out)
         from tools import lint, kernels
         require(Path(lint.ROOT) == db, "Loaded a different catalogue validator")
         batch = load_catalogue(db, lint, cache=args.cache, full=args.full, append_only=args.append_only)
@@ -84,8 +85,10 @@ def main():
         paths = {k: s[1] for k, s in batch.sources.items()}
         plan, receipt = prepare(out, batch, previous, inputs, publication, args.full, args.append_only)
         if args.kernels and not (plan and plan.native):
-            source = {k: v for k, v in records.items() if kinds[k] + "s" in kernels.DIRECTORIES.values()}
+            source = {} if plan and plan.registry_unchanged else {
+                k: v for k, v in records.items() if kinds[k] + "s" in kernels.DIRECTORIES.values()}
             native.manifests = registry(args.kernels, kernels, source, plan, receipt, args.append_only)
+        native.checkpoint(plan, receipt, previous, inputs, old, args.append_only)
         require((args.proof_graphs / "graphs").is_dir(), "Missing proof graphs")
         contract = Contract()
         print("Building and validating v1 responses", flush=True)
@@ -97,7 +100,9 @@ def main():
                        lint.load(db / "vocabulary/terms.yml"), native, old, uid, contract, publication, plan)
         require(all(inputs[k] == v for k, v in sources().items()), "Sources moved during build")
         manifest = stage(out, contract, previous, old, *result, inputs, uid, datetime.now(timezone.utc),
-                         incremental=plan is not None)
+                         incremental=plan is not None,
+                         leader_delta=native.delta if native.prior is not None else None)
+        receipt[1]["inventory"]["unbound"] = sorted(native.unbound)
         save(receipt, manifest)
         print("Built", uid, "in", out)
         print(manifest["statistics"])
