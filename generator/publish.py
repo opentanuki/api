@@ -7,6 +7,7 @@ import rfc8785
 from .bounds import IMPLIES, PREDICATE_SEMANTICS, domain_facts, instance, intervals, specialization
 from .catalogue import enrich, evidence_filter
 from .common import digest, encode, require
+from .incremental import check_response
 
 SUMMARY = "id model measure relation domain parameters assumptions constraints asymptotic value problems".split()
 
@@ -49,16 +50,24 @@ def previous_records(files):
             yield from data["_meta"].get("problems", {}).values()
 
 
-def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, old, update, contract, publication):
+def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, old, update, contract, publication, plan=None):
     previous = {identity(r): r for r in previous_records(old)}
-    live, retired = evidence_filter(records, kinds, nodes, attestations, publication)
+    live, retired = evidence_filter(records, kinds, nodes, attestations, publication, plan, previous)
     for key, r in live.items():
         if kinds[key] == "object" and not r.get("properties"):
             r.pop("properties", None)
+        if plan and key not in plan.added and kinds[key] not in ("result", "verification") and (
+                plan.proofs or kinds[key] not in ("theorem", "object")):
+            continue
+        if plan and kinds[key] in ("result", "verification") and key in previous:
+            if r == {f: v for f, v in previous[key].items() if f != "_meta"}:
+                continue
         schema = lint.SCHEMAS[kinds[key]]
         for field, ref, _ in lint.references(schema, r, schema):
             require(ref in live or ref in retired, f"{key}.{field}: unpublished target {ref}")
-    tables = enrich(live, kinds, paths, lint)
+    reuse_links = plan and plan.proofs and all(kinds[k] in ("reference", "verification", "result")
+                                               for k in plan.added)
+    tables = enrich(live, kinds, paths, lint, previous if plan else None, reuse_links)
     for k, life in retired.items():
         r = records[k]
         live[k] = {"id": r["id"], "name": label(r), "_meta": {"retired": life}}
@@ -74,12 +83,23 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
 
     def emit(path, schema, data):
         require(path not in files, f"Duplicate output {path}")
-        files[path] = contract.check(schema, data)
+        if plan:
+            files[path] = check_response(contract, schema, data, old.get(path))
+        else:
+            files[path] = contract.check(schema, data)
 
     for name, schema in contract.schemas.items():
         files[f"schemas/{name}.schema.json"] = schema
     emit("vocabulary.json", "vocabulary", vocabulary)
-    native.attach(live, emit, contract)
+    if plan and plan.native:
+        for path, data in old.items():
+            if path.startswith("artifacts/"):
+                files[path] = data
+        for key, row in live.items():
+            if kinds[key] == "kernel" and key not in retired:
+                row["_meta"]["artifacts"] = previous[key]["_meta"]["artifacts"]
+    else:
+        native.attach(live, emit, contract)
     groups = defaultdict(dict)
     stats = {name: dict(current=0, retired=0) for name in lint.DIRECTORIES.values()}
     indexes = {name: dict(collection=name, ids={}, slugs={}, aliases={}) for name in stats}
@@ -131,12 +151,20 @@ def build(records, kinds, paths, lint, nodes, attestations, vocabulary, native, 
             groups["domains"][key] = r
         elif kind != "problem":
             emit(f"{collection}/{key}.json", wire, r)
-        else:
+        elif not plan or r != before:
             contract.check(wire, r)
         if kind != "map" or k in retired:
             continue
         base = f"maps/{key}/"
-        candidates, measurements = native.for_map(r, live)
+        if plan and plan.native and before:
+            if meta["changed"] != update:
+                for name in ("bounds.json", "kernels.json", "performance.json"):
+                    files[base + name] = old[base + name]
+                continue
+            candidates = old[base + "kernels.json"]["implementations"]
+            measurements = old[base + "performance.json"]["measurements"]
+        else:
+            candidates, measurements = native.for_map(r, live)
         for candidate in candidates:
             instances[key][candidate["instance"]] = candidate["parameters"]
         instances[key].setdefault(key, {})

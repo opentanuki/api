@@ -40,19 +40,46 @@ def write(root, path, raw):
     dest.write_bytes(raw)
 
 
-def stage(output, contract, state, old, files, tables, stats, changes, inputs, update, now):
+def stage(output, contract, state, old, files, tables, stats, changes, inputs, update, now, *, incremental=False):
     prefix = "." + output.name + "-build-"
     old_root = output.resolve() if output.is_symlink() else None
     output.parent.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(dir=output.parent, prefix=prefix))
     link = output.parent / ("." + uuid.uuid4().hex)
+
+    parents = set()
+
+    def stage_file(path, raw):
+        # Never rewrite a linked file. A corrupt/missing loose copy can be
+        # reconstructed from the verified snapshot without trusting its bytes.
+        relative = Path(path)
+        require(not relative.is_absolute() and ".." not in relative.parts, f"Unsafe path {path}")
+        dest = root / relative
+        if relative.parent not in parents:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if old_root:
+                require((old_root / relative.parent).resolve().is_relative_to(old_root), f"Unsafe path {path}")
+            parents.add(relative.parent)
+        if old_root:
+            source = old_root / relative
+            if not source.is_symlink() and source.is_file() and source.read_bytes() == raw:
+                try:
+                    os.link(source, dest)
+                    return
+                except FileExistsError:
+                    raise
+                except OSError:
+                    pass
+        with dest.open("xb") as stream:
+            stream.write(raw)
+
     try:
         attrs = dict(update=update, previous_update=state.get("update"), generated_at=now.isoformat())
         refresh = [p for p, v in files.items() if v != old.get(p)]
         for path, data in files.items():
-            write(root, path, encode(data))
+            stage_file(path, encode(data))
         for path, source in tables.items():
-            write(root, path, source.read_bytes())
+            stage_file(path, source.read_bytes())
         log = dict(**attrs, **changes, refresh=sorted(refresh), remove=sorted(old.keys() - files.keys()))
         write(root, f"changes/{update}.json", encode(contract.check("change", log)))
         updates = [update]
@@ -75,7 +102,12 @@ def stage(output, contract, state, old, files, tables, stats, changes, inputs, u
                 replaced = published
         history = contract.check("changes", dict(update=update, updates=updates))
         write(root, "changes.json", encode(history))
-        doc = contract.check("snapshot", dict(update=update, files=files))
+        doc = dict(update=update, files=files)
+        if incremental:
+            # The snapshot schema checks the envelope and each file independently.
+            contract.check("snapshot", dict(update=update, files={path: files[path] for path in refresh}))
+        else:
+            contract.check("snapshot", doc)
         raw = gzip.compress(encode(doc), compresslevel=5, mtime=0)
         path = f"snapshots/{update}/catalogue.json.gz"
         write(root, path, raw)

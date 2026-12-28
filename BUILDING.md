@@ -34,6 +34,43 @@ them between runs. For a static host, copy the *contents* of the resolved
 directory to `/v1/` and configure the HTTP headers in the specification.
 The build never deploys files or publishes a library.
 
+## Append-only publication
+
+Use the matching database tools with `tools.incremental`. Keep the output tree,
+its symlink, and the private cache directory between runs. Run the following
+from the API checkout with sibling database and proof graph checkouts.
+
+```sh
+export TANUKI_VALIDATION_CACHE="$HOME/.cache/opentanuki/catalogue.sqlite3"
+# First publication
+python -m generator
+# After committing additional records and their verification files
+python -m generator --append-only
+```
+
+Use the same native, proof and trust options on each invocation. With a
+database checkpoint from `python -m tools.lint`, the first publication reuses
+that validation. The publisher stores a separate private receipt next to the
+SQLite file, keyed by output path. It binds the last published manifest to the
+database inventory, evidence matches and generator version. Protect both files
+as trusted build state. Keep them outside the checkout and served tree.
+No changes to client URLs or to the public snapshot format are required.
+
+An append checks new source rows and reuses previous evidence decisions.
+A new verification can publish an earlier result and unblock its dependents.
+Only affected maps need new bounds. Existing responses keep their revisions
+and unchanged files can share storage between builds. A full snapshot is
+still read and written on every publication. Time and memory for that work
+grow with the catalogue. Batch several additions in a single publication.
+
+In append-only mode, incompatible or missing state stops the command.
+Use `--full` for an intentional audit after edits, removals or rule changes.
+With neither flag, a missing or invalidated checkpoint permits an automatic
+audit. A changed proof graph or attestation set refreshes the corresponding
+proof decisions. Changed native inputs require the relevant native checks.
+A failed build before the atomic switch leaves the prior publication current.
+If the private receipt is lost after a switch, rebuild with `--full`.
+
 ## Inputs
 
 Pin the database, proof graphs, API generator and available kernel registry

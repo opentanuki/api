@@ -107,6 +107,24 @@ class Contract:
         self.validators = {k: Validator(s, registry=registry, format_checker=FormatChecker())
                            for k, s in self.schemas.items()}
 
+    def check_metadata(self, name, row, prior):
+        """The source fields were checked on publication. Validate the new navigation separately."""
+        meta = dict(row["_meta"])
+        old = prior["_meta"]
+        if name == "map":
+            # Both collections check each entry independently, with no size constraint.
+            summaries = {v["id"]: v for v in old["results"]}
+            meta["results"] = [v for v in meta["results"] if v != summaries.get(v["id"])]
+            meta["problems"] = {k: v for k, v in meta["problems"].items() if v != old["problems"].get(k)}
+            if meta.get("program") == old.get("program"):
+                meta.pop("program", None)
+        schema = self.schemas[name]["properties"]["_meta"]
+        validator = self.validators[name].evolve(schema=schema)
+        err = next(validator.iter_errors(meta), None)
+        if err:
+            raise ValueError(f"{name}._meta {err.json_path}: {err.message[:350]}")
+        return row
+
     def check(self, name, data):
         err = next(self.validators[name].iter_errors(data), None)
         if err:

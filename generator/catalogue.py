@@ -3,6 +3,7 @@ from dataclasses import asdict
 from fractions import Fraction
 
 from .common import digest, inside, require
+from .incremental import results_for_append
 
 
 def target_id(target):
@@ -16,7 +17,7 @@ def checked_nodes(root):
     return proof_graph_nodes(root)
 
 
-def evidence_filter(records, kinds, nodes, attestations, publication):
+def evidence_filter(records, kinds, nodes, attestations, publication, plan=None, previous=None):
     retired = {}
     for key, row in records.items():
         life = row.get("lifecycle", {})
@@ -26,8 +27,11 @@ def evidence_filter(records, kinds, nodes, attestations, publication):
             retired[key] = {"status": row["review"], "reason": row.get("notes", row["review"])}
     live = {k: r for k, r in records.items() if k not in retired}
     verifications = {k: v for k, v in live.items() if kinds[k] == "verification"}
-    results = publication.release_results([r for k, r in live.items() if kinds[k] == "result"],
-                                          verifications.values())
+    if plan is None:
+        results = publication.release_results([r for k, r in live.items() if kinds[k] == "result"],
+                                              verifications.values())
+    else:
+        results = results_for_append(live, kinds, previous, plan, publication)
 
     for key, r in list(live.items()):
         kind = kinds[key]
@@ -36,6 +40,12 @@ def evidence_filter(records, kinds, nodes, attestations, publication):
                 live[key] = results[key]
             else:
                 del live[key]
+        if plan and plan.proofs and key not in plan.added and kind in ("object", "theorem"):
+            if key in previous:
+                live[key] = {k: v for k, v in previous[key].items() if k != "_meta"}
+            else:
+                del live[key]
+            continue
         if kind == "theorem":
             if not publication.theorem_verified(r, attestations):
                 del live[key]
@@ -72,36 +82,30 @@ def normalized(value):
     return value
 
 
-def load_catalogue(db, lint):
-    records, errors, warnings = lint.lint(db)
-    require(not errors, "\n".join(errors[:30]))
-    print(f"Catalogue validated: {len(records)} records, {len(warnings)} warnings", flush=True)
-    paths, kinds = {}, {}
-    labels = {k for k in records if isinstance(k, str)}
-    slug_ids = {(k.rstrip("0123456789"), r["slug"]): k for k, r in records.items()
-                if isinstance(k, str) and "slug" in r}
-    prefixes = {kind: lint.SCHEMAS["common"]["$defs"][kind + "Id"]["pattern"][1:].split("(")[0]
-                for kind in lint.KINDS if kind not in lint.VERSIONED}
-    for path in lint.data_files(db):
-        kind = lint.record_type(path.relative_to(db))
-        if kind:
-            if kind in lint.VERSIONED:
-                key = (path.parent.name, int(path.stem[1:]))
-            else:
-                # The ID is not always part of the path.
-                name = path.parent.name if path.stem == kind else path.stem
-                key = name if name in labels else slug_ids[prefixes[kind], name]
-            paths[key], kinds[key] = path, kind
-    require(records.keys() == kinds.keys(), "Catalogue file index disagrees with linter")
-    return records, kinds, paths
+def load_catalogue(db, lint, *, cache=None, full=False, append_only=False):
+    from tools.incremental import default_cache, validate
+    cache = (cache or default_cache(db)).resolve()
+    batch = validate(db, cache, full=full, append_only=append_only)
+    require(not batch.errors, "\n".join(batch.errors[:30]))
+    print(f"Validated {len(batch.added)} records, reused {len(batch.records) - len(batch.added)}, "
+          f"{len(batch.warnings)} warnings", flush=True)
+    return batch
 
 
-def enrich(live, kinds, paths, lint):
-    links = lint.realization_links(live)
+def enrich(live, kinds, paths, lint, previous=None, reuse_links=False):
+    previous = previous or {}
+    links = {} if reuse_links else lint.realization_links(live)
     tables = {}
     for key, r in live.items():
-        meta = r["_meta"] = links.get(key, {})
         kind = kinds[key]
+        if reuse_links:
+            prior = previous.get(key, {}).get("_meta", {})
+            r["_meta"] = {k: v for k, v in prior.items() if k not in ("revision", "changed")}
+            if kind == "map":
+                r["_meta"].update(problems={}, results=[])
+            if kind != "family":
+                continue
+        meta = r["_meta"] = r.get("_meta", links.get(key, {}))
         fields = {
             "family": "families objects", "object": "maps incoming", "question": "theorems",
             "map": "objects algorithms circuits implementations kernels software benchmarks",
@@ -112,21 +116,27 @@ def enrich(live, kinds, paths, lint):
             meta.setdefault(field, [])
         if kind == "object":
             meta["operations"] = {}
+        before = previous.get(key, {}).get("_meta", {})
         if kind == "map":
             if r["definition"]["type"] == "straight-line-program":
-                meta["program"] = lint.program(r["definition"], paths[key])
+                meta["program"] = before["program"] if "program" in before else lint.program(r["definition"], paths[key])
             meta.update(arity=len(r["inputs"]), problems={}, results=[])
         if kind == "circuit":
-            meta["program"] = normalized(asdict(lint.circuit_program(r, paths[key])))
+            meta["program"] = before["program"] if "program" in before else normalized(asdict(lint.circuit_program(r, paths[key])))
         if kind == "family" and r.get("censuses"):
             folder = paths[key].parent
             for path in folder.rglob("*"):
                 if path.is_file() and path != paths[key]:
                     relative = path.relative_to(folder)
                     tables[f"families/{key}/{relative}"] = inside(folder, relative)
+            if key in previous:
+                continue
             for c in r["censuses"]:
                 require(digest(inside(folder, c["table"]).read_bytes()) == c["sha256"],
                         f"{key}: census digest mismatch")
+
+    if reuse_links:
+        return tables
 
     def meta(k):
         return live[k]["_meta"]

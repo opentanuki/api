@@ -9,6 +9,7 @@ from pathlib import Path
 from .catalogue import checked_nodes, load_catalogue
 from .common import decode, digest, encode, pinned, require
 from .native import Native
+from .incremental import prepare, registry, save
 from .publish import build
 from .schemas import Contract
 from .storage import load_state, locked, stage
@@ -37,6 +38,10 @@ def main():
     for name in ("inventory", "trust", "attestations"):
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--output", type=Path, default=root / "public/v1")
+    parser.add_argument("--cache", type=Path, help="Private database checkpoint shared with tools.lint")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--full", action="store_true", help="Audit all inputs and regenerate every response")
+    mode.add_argument("--append-only", action="store_true", help="Require compatible prior validation and publication")
     args = parser.parse_args()
     out = args.output.absolute()
     db = args.database.resolve()
@@ -54,7 +59,6 @@ def main():
         require(not inventory or (policy and args.kernels), "Native inventory requires trust and kernels")
         proofs = decode(args.attestations.read_bytes()) if args.attestations else []
         from tools import publication
-        attest = publication.checked_attestations(proofs)
         previous, old = load_state(out)
         native = Native(inventory=inventory, trust=policy,
                         folder=args.inventory.resolve().parent if args.inventory else None)
@@ -67,27 +71,34 @@ def main():
             for field in ("keys", "artifacts"):
                 require(set(previous["revocations"][field]) <= set(inputs["revocations"][field]),
                         "Cannot undo a revocation")
-            if all(previous.get(k) == v for k, v in inputs.items()):
+            if not args.full and all(previous.get(k) == v for k, v in inputs.items()):
                 print("Already current:", previous["update"])
                 return
             require(not previous["kernels_revision"] or args.kernels, "Missing prior kernel registry")
             require(not previous["native_index"] or inventory, "Supply the native inventory")
         from tools import lint, kernels
         require(Path(lint.ROOT) == db, "Loaded a different catalogue validator")
-        records, kinds, paths = load_catalogue(db, lint)
-        if args.kernels:
+        batch = load_catalogue(db, lint, cache=args.cache, full=args.full, append_only=args.append_only)
+        records = batch.records
+        kinds = {k: s[0] for k, s in batch.sources.items()}
+        paths = {k: s[1] for k, s in batch.sources.items()}
+        plan, receipt = prepare(out, batch, previous, inputs, publication, args.full, args.append_only)
+        if args.kernels and not (plan and plan.native):
             source = {k: v for k, v in records.items() if kinds[k] + "s" in kernels.DIRECTORIES.values()}
-            errors = kernels.compare(source, args.kernels)
-            require(not errors, "\n".join(errors[:20]))
-            native.manifests = {m["id"]: m for _, m in kernels.manifests(args.kernels)}
+            native.manifests = registry(args.kernels, kernels, source, plan, receipt, args.append_only)
         require((args.proof_graphs / "graphs").is_dir(), "Missing proof graphs")
         contract = Contract()
         print("Building and validating v1 responses", flush=True)
         uid = uuid.uuid4().hex
-        result = build(records, kinds, paths, lint, checked_nodes(args.proof_graphs), attest,
-                       lint.load(db / "vocabulary/terms.yml"), native, old, uid, contract, publication)
+        need_proofs = not plan or not plan.proofs or any(kinds[k] in ("object", "theorem") for k in plan.added)
+        nodes = checked_nodes(args.proof_graphs) if need_proofs else {}
+        attest = publication.checked_attestations(proofs) if need_proofs else set()
+        result = build(records, kinds, paths, lint, nodes, attest,
+                       lint.load(db / "vocabulary/terms.yml"), native, old, uid, contract, publication, plan)
         require(all(inputs[k] == v for k, v in sources().items()), "Sources moved during build")
-        manifest = stage(out, contract, previous, old, *result, inputs, uid, datetime.now(timezone.utc))
+        manifest = stage(out, contract, previous, old, *result, inputs, uid, datetime.now(timezone.utc),
+                         incremental=plan is not None)
+        save(receipt, manifest)
         print("Built", uid, "in", out)
         print(manifest["statistics"])
 
