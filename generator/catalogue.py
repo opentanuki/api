@@ -68,8 +68,9 @@ def evidence_filter(records, kinds, publication, passed, proofs, reuse=frozenset
         if key in verifications:
             for target, proof in items:
                 evidence[target][tuple(proof)].add(key)
+    accepted = publication.accepted_formalizations({k: r for k, r in live.items() if kinds[k] == "reference"})
     results = publication.release_results([r for k, r in live.items() if kinds[k] == "result"], (),
-                                          passed=evidence)
+                                          passed=evidence, accepted=accepted)
 
     for key, r in list(live.items()):
         kind = kinds[key]
@@ -81,7 +82,7 @@ def evidence_filter(records, kinds, publication, passed, proofs, reuse=frozenset
         if key in reuse:
             continue
         if kind == "theorem":
-            if not publication.theorem_verified(r, proofs.attestations):
+            if not publication.theorem_verified(r, proofs.attestations, accepted):
                 del live[key]
         if kind == "object":
             if "properties" in r:
