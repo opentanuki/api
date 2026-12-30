@@ -1,107 +1,98 @@
-"""Bind private build state to the last successful public snapshot, separately from lint's cache."""
-from collections import defaultdict
-from dataclasses import dataclass
+"""Plan a publication from the private publication state, separately from lint's cache."""
+from dataclasses import dataclass, field
 import os
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 
-from .common import decode, digest, encode, require
+from .common import digest, encode, require
+from .state import State, content, fingerprint
 
 
 @dataclass
 class Append:
+    """What changed since the last publication, and which reusable work is still valid.
+
+    `added` holds records whose source file is new or edited and `removed`
+    the identities of records whose source disappeared. `full` means there is
+    no usable state, so every output is regenerated and validated.
+    """
     added: set
     passed: dict
     native: bool
     proofs: bool
     registry_unchanged: bool = False
     registry_append: bool = False
+    full: bool = False
+    removed: set = field(default_factory=set)
+    sources: dict = field(default_factory=dict)
+    policy_same: bool = False
+    codes: dict = field(default_factory=dict)
+    saved_codes: dict = field(default_factory=dict)
+    passed_rows: dict = field(default_factory=dict)
+    passed_removed: set = field(default_factory=set)
+    append_only: bool = False
+
+    def same(self, group):
+        """True when the code behind an output kind is unchanged since the last publication."""
+        return not self.full and self.saved_codes.get(group) == self.codes.get(group)
 
 
-def generator_version():
-    root = Path(__file__).resolve().parents[1]
-    return digest(encode({str(p.relative_to(root)): digest(p.read_bytes())
-                          for pattern in ("generator/*.py", "schemas/*.json", "requirements.txt")
-                          for p in root.glob(pattern)}))
+def state_path(out, cache):
+    # Never publish this state (it can include evidence for embargoed claims).
+    return cache.parent / ("publication-" + digest(os.fsencode(out.absolute())) + ".sqlite3")
 
 
-def prepare(out, batch, previous, inputs, publication, full=False, append_only=False):
-    # Never publish validation state (it can include evidence for embargoed claims).
-    path = batch.cache.parent / ("publication-" + digest(os.fsencode(out.absolute())) + ".json")
-    version = generator_version()
-    saved = decode(path.read_bytes()) if previous and not full and path.exists() else {}
-    before = saved.get("files", {})
-    reuse = (saved and saved["manifest"] == digest(encode(previous))
-             and saved["generator"] == version and saved["rules"] == batch.policy
-             and batch.appendable(before))
-    require(reuse or not append_only, "No compatible publication checkpoint")
-    prior = saved["passed"] if reuse else {}
-    passed = {}
-    added = set()
-    for key, (kind, source) in batch.sources.items():
-        if not reuse or source.relative_to(batch.root).as_posix() not in before:
-            added.add(key)
-        if kind == "verification":
-            passed[key] = prior[key] if key in prior else list(publication.passed_targets(batch.records[key]))
-    data = dict(generator=version, files=batch.files, rules=batch.policy, passed=passed)
-    plan = None
-    if reuse:
-        if "inventory" in saved:
-            data["inventory"] = saved["inventory"]
-        if "registry" in saved:
-            data["registry"] = saved["registry"]
+def prepare(out, batch, previous, inputs, publication, codes, full=False, append_only=False):
+    """Compare the validated catalogue with the state of the live publication.
 
+    Source digests come from the database inventory, so finding the edited
+    records costs no reads. Passing verification targets are cached by the
+    content of each verification and the digest of the publication policy.
+    """
+    state = State(state_path(out, batch.cache))
+    try:
+        return _prepare(state, batch, previous, inputs, publication, codes, full, append_only)
+    except BaseException:
+        state.close()
+        raise
+
+
+def _prepare(state, batch, previous, inputs, publication, codes, full, append_only):
+    usable = bool(previous) and not full and state.bound_to(previous)
+    require(usable or not append_only, "No compatible publication checkpoint")
+    rows = state.records() if usable else {}
+    sources = {key: batch.files.get(source.relative_to(batch.root).as_posix())
+               for key, (_, source) in batch.sources.items()}
+    idents = {key: f"{key[0]}/{key[1]}" if isinstance(key, tuple) else key for key in sources}
+    added = {k for k, i in idents.items() if i not in rows or rows[i].src != sources[k]}
+    removed = set(rows) - set(idents.values())
+    require(not append_only or (not removed and all(idents[k] not in rows for k in added)),
+            "Edits and removals need a publication without --append-only")
+    stored = state.passed() if usable else {}
+    passed, passed_rows = {}, {}
+    for key, (kind, _) in batch.sources.items():
+        if kind != "verification":
+            continue
+        tag = fingerprint(codes["evidence"], content(batch.records[key]))
+        if key in stored and stored[key][0] == tag:
+            passed[key] = stored[key][1]
+        else:
+            passed[key] = [list(item) for item in publication.passed_targets(batch.records[key])]
+            passed_rows[key] = (tag, passed[key])
+    data = {k: state.meta[k] for k in ("inventory", "registry") if usable and k in state.meta}
+    plan = Append(added, passed, False, False, full=not usable, removed=removed, sources=sources,
+                  policy_same=usable and state.meta.get("policy") == batch.policy, codes=codes,
+                  saved_codes=state.meta.get("codes", {}) if usable else {}, passed_rows=passed_rows,
+                  passed_removed=set(stored) - set(passed), append_only=append_only)
+    if usable:
         def unchanged(*names):
             return all(inputs[k] == previous[k] for k in names)
-        additions = {batch.sources[k][0] for k in added}
-        proofs = unchanged("proof_graphs_revision", "attestations_revision")
+        changed = {batch.sources[k][0] for k in added} | {rows[i].kind for i in removed}
+        plan.proofs = unchanged("proof_graphs_revision", "attestations_revision")
         same_registry = unchanged("kernels_revision") and (
-            not inputs["kernels_revision"] or not additions.intersection({"implementation", "kernel"}))
-        native = (same_registry and unchanged("native_index", "trust_revision")
-                  and additions.isdisjoint({"kernel", "implementation", "benchmark"}))
-        plan = Append(added, passed, native, proofs, same_registry, same_registry)
-    return plan, (path, data)
-
-
-def save(receipt, manifest):
-    path, data = receipt
-    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(encode(dict(data, manifest=digest(encode(manifest)))))
-    os.replace(tmp.name, path)
-
-
-def results_for_append(live, kinds, previous, plan, publication):
-    """Only a new verification, or a dependency it unlocks, can promote an older claim."""
-    todo = {k for k in plan.added if k in live and kinds[k] == "result"}
-    dependents = defaultdict(set)
-    results = {}
-    for key, row in live.items():
-        if kinds[key] != "result":
-            continue
-        if key in previous:
-            results[key] = {k: v for k, v in previous[key].items() if k != "_meta"}
-        else:
-            for dependency in row.get("dependencies", []):
-                dependents[dependency].add(key)
-    for key in plan.added:
-        for target, _ in plan.passed.get(key, ()):
-            if target in live and kinds[target] == "result":
-                todo.add(target)
-    queue = list(todo)
-    while queue:
-        for child in dependents[queue.pop()] - todo:
-            todo.add(child)
-            queue.append(child)
-    evidence = defaultdict(lambda: defaultdict(set))
-    for key, items in plan.passed.items():
-        if key in live:
-            for target, proof in items:
-                if target in todo:
-                    evidence[target][tuple(proof)].add(key)
-    if todo:
-        results.update(publication.release_results([live[k] for k in sorted(todo)], (),
-                                                  passed=evidence, known=results.keys() - todo))
-    return results
+            not inputs["kernels_revision"] or not changed.intersection({"implementation", "kernel"}))
+        plan.native = (same_registry and unchanged("native_index", "trust_revision") and plan.same("native")
+                       and changed.isdisjoint({"kernel", "implementation", "benchmark"}))
+        plan.registry_unchanged = plan.registry_append = same_registry
+    return plan, (state, data), rows
 
 
 def check_response(contract, schema, current, prior):
@@ -124,6 +115,38 @@ def check_response(contract, schema, current, prior):
     else:
         contract.check(schema, current)
     return current
+
+
+NATIVE_SOURCES = {"algorithm", "circuit", "implementation", "kernel", "benchmark"}
+
+
+def native_reset(plan, prior, records, kinds):
+    """True when an edit could move native candidates or measurements between instances.
+
+    Such edits, and changes to the native code, rebuild the native indexes from
+    the full inventory, as an audit does. Additions, and map edits that keep the
+    input count and scalar ring, reuse the native checkpoint.
+    """
+    if plan.full:
+        return False
+    if not plan.same("native"):
+        return True
+    rows = prior.rows
+    if any(rows[i].kind in NATIVE_SOURCES | {"map"} for i in plan.removed):
+        return True
+    for key in plan.added:
+        ident = f"{key[0]}/{key[1]}" if isinstance(key, tuple) else key
+        row = rows.get(ident)
+        if row is None or not row.locator:
+            continue
+        kind = kinds[key]
+        if kind in NATIVE_SOURCES:
+            return True
+        if kind == "map" and not row.retired:
+            before, r = prior.record(ident), records[key]
+            if (len(before["inputs"]), before.get("base_ring")) != (len(r["inputs"]), r.get("base_ring")):
+                return True
+    return False
 
 
 def registry(folder, kernels, source, plan, receipt, append_only):

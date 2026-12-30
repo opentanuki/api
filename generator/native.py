@@ -85,13 +85,19 @@ class Native:
                 self.inventory[k] = self.inventory.get(k, [])[before.get(k, 0):]
 
     def restore(self, live, emit, published, available):
-        """Reconstruct export lookups from the verified snapshot, without opening binaries."""
-        for path, doc in self.prior.items():
-            if path.startswith("artifacts/"):
-                emit(path, "envelope", doc)
-            elif path.startswith("maps/") and path.endswith("/performance.json"):
+        """Reconstruct export lookups from the previous publication, without opening binaries.
+
+        This reads every map's candidate and measurement index, so it runs only
+        when new signed artifacts or reports arrive.
+        """
+        for path in self.prior.paths("artifacts/"):
+            emit(path, "envelope", self.prior.get(path))
+        for path in self.prior.paths("maps/"):
+            if path.endswith("/performance.json"):
+                doc = self.prior.get(path)
                 self.rows[doc["map"]].extend(doc["measurements"])
-            elif path.startswith("maps/") and path.endswith("/kernels.json"):
+            elif path.endswith("/kernels.json"):
+                doc = self.prior.get(path)
                 for impl in doc["implementations"]:
                     for kernel in impl["kernels"]:
                         kid = kernel["id"]

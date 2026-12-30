@@ -10,9 +10,10 @@ from cryptography.exceptions import InvalidSignature
 from generator.bounds import PREDICATE_SEMANTICS, instance, intervals, domain_facts, specialization
 from generator.common import encode, digest
 from generator.native import Native, params, verify
-from generator.publish import revise
+from generator.publish import Result, revise
 from generator.schemas import Contract
-from generator.storage import locked, load_state, stage
+from generator.state import VERSION, Output, State
+from generator.storage import crc32_combine, locked, load_state, stage
 
 
 def b64(raw):
@@ -143,11 +144,26 @@ class Tests(unittest.TestCase):
                           revocations={"keys": [], "artifacts": []})
             now = datetime.now(timezone.utc)
             changes = dict(added=[], changed=[], retired=[])
+            data = {"collections": {}}
+            raw = encode(data)
+            info = Output("file", digest(raw), len(raw), "directory")
+
             def publish(uid, delta, fields):
                 with locked(out):
-                    state, old = load_state(out)
-                    return stage(out, self.contract, state, old, {"index.json": {"collections": {}}},
-                                 {}, {}, changes, fields, uid, now + timedelta(hours=delta))
+                    state = State(Path(tmp) / "state.sqlite3")
+                    previous = load_state(out)[0]
+                    full = not state.bound_to(previous)
+                    result = Result(outputs={"index.json": info}, writes={"index.json": raw} if full else {},
+                                    docs={"index.json": data}, tables={}, table_writes=set(), leaders={},
+                                    leader_writes={}, rows={}, removed_rows=set(), stats={}, changes=changes,
+                                    refresh=["index.json"] if not previous else [], remove=[], full=full)
+                    saved = dict(meta=dict(version=VERSION, codes={"snapshot": "test"}), passed_rows={},
+                                 passed_removed=set())
+                    try:
+                        return stage(out, self.contract, previous, result, fields, uid,
+                                     now + timedelta(hours=delta), state, saved)
+                    finally:
+                        state.close()
             a = publish("a", 0, inputs)
             b = publish("b", 1, inputs)
             self.assertEqual(b["previous_update"], "a")
@@ -155,11 +171,20 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publish("broken", 2, {})
             self.assertEqual(load_state(out)[0], b)
+            self.assertEqual(load_state(out)[1], {"index.json": data})
             publish("c", 26, inputs)
             self.assertFalse((out / a["snapshot"]["url"]).exists())
             self.assertTrue((out / b["snapshot"]["url"]).exists())
+            e = publish("e", 27, inputs)
+            self.assertEqual(load_state(out), (e, {"index.json": data}))
             publish("d", 24*100, inputs)
             self.assertFalse((out / "changes/a.json").exists())
+            self.assertEqual(len(list(Path(tmp).glob(".v1-build-*"))), 2)
+
+    def test_crc_combine(self):
+        import zlib
+        for a, b in ((b"", b"x"), (b"abc", b""), (b"hello ", b"world" * 1000), (bytes(range(256)) * 9, b"\0" * 70001)):
+            self.assertEqual(crc32_combine(zlib.crc32(a), zlib.crc32(b), len(b)), zlib.crc32(a + b))
 
     def test_schema(self):
         with self.assertRaises(ValueError):

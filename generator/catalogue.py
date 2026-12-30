@@ -1,9 +1,19 @@
 """Filter evidence first. Derive all navigation from the surviving records."""
+from collections import defaultdict
 from dataclasses import asdict
 from fractions import Fraction
 
-from .common import digest, inside, require
-from .incremental import results_for_append
+from .common import require
+
+# Reverse links that every record of a kind carries, even when empty.
+NAV_FIELDS = {
+    "family": "families objects", "object": "maps incoming", "question": "theorems",
+    "map": "objects algorithms circuits implementations kernels software benchmarks",
+    "algorithm": "circuits implementations", "circuit": "implementations",
+    "implementation": "kernels benchmarks",
+}
+# Generated `_meta` fields that are not navigation links.
+DERIVED = {"revision", "changed", "program", "arity", "problems", "results", "artifacts", "retired"}
 
 
 def target_id(target):
@@ -17,7 +27,33 @@ def checked_nodes(root):
     return proof_graph_nodes(root)
 
 
-def evidence_filter(records, kinds, nodes, attestations, publication, plan=None, previous=None):
+class Proofs:
+    """Proof-graph nodes and reviewed attestations, read only when a claim needs them."""
+
+    def __init__(self, root, receipts, publication):
+        self.root, self.receipts, self.publication = root, receipts, publication
+        self._nodes = self._attestations = None
+
+    @property
+    def nodes(self):
+        if self._nodes is None:
+            self._nodes = checked_nodes(self.root)
+        return self._nodes
+
+    @property
+    def attestations(self):
+        if self._attestations is None:
+            self._attestations = self.publication.checked_attestations(self.receipts)
+        return self._attestations
+
+
+def evidence_filter(records, kinds, publication, passed, proofs, reuse=frozenset()):
+    """Select the published claims and return them with the retired records.
+
+    `passed` maps each verification to its passing targets. Objects and
+    theorems in `reuse` keep their previous decision, so their bodies come from
+    the previous publication and their proofs are not consulted.
+    """
     retired = {}
     for key, row in records.items():
         life = row.get("lifecycle", {})
@@ -27,11 +63,13 @@ def evidence_filter(records, kinds, nodes, attestations, publication, plan=None,
             retired[key] = {"status": row["review"], "reason": row.get("notes", row["review"])}
     live = {k: r for k, r in records.items() if k not in retired}
     verifications = {k: v for k, v in live.items() if kinds[k] == "verification"}
-    if plan is None:
-        results = publication.release_results([r for k, r in live.items() if kinds[k] == "result"],
-                                              verifications.values())
-    else:
-        results = results_for_append(live, kinds, previous, plan, publication)
+    evidence = defaultdict(lambda: defaultdict(set))
+    for key, items in passed.items():
+        if key in verifications:
+            for target, proof in items:
+                evidence[target][tuple(proof)].add(key)
+    results = publication.release_results([r for k, r in live.items() if kinds[k] == "result"], (),
+                                          passed=evidence)
 
     for key, r in list(live.items()):
         kind = kinds[key]
@@ -40,22 +78,19 @@ def evidence_filter(records, kinds, nodes, attestations, publication, plan=None,
                 live[key] = results[key]
             else:
                 del live[key]
-        if plan and plan.proofs and key not in plan.added and kind in ("object", "theorem"):
-            if key in previous:
-                live[key] = {k: v for k, v in previous[key].items() if k != "_meta"}
-            else:
-                del live[key]
+        if key in reuse:
             continue
         if kind == "theorem":
-            if not publication.theorem_verified(r, attestations):
+            if not publication.theorem_verified(r, proofs.attestations):
                 del live[key]
         if kind == "object":
             if "properties" in r:
-                r["properties"] = [a for a in r["properties"]
-                                   if publication.property_verified(a.get("proof", {}), key, live, nodes, attestations)]
+                r["properties"] = [a for a in r["properties"] if publication.property_verified(
+                    a.get("proof", {}), key, live, proofs.nodes, proofs.attestations)]
             if "relationships" in r:
                 r["relationships"] = [edge for edge in r["relationships"] if "proof" not in edge
-                                      or publication.property_verified(edge["proof"], key, live, nodes, attestations)]
+                                      or publication.property_verified(edge["proof"], key, live,
+                                                                       proofs.nodes, proofs.attestations)]
 
     for key, v in verifications.items():
         if "targets" in v:
@@ -92,68 +127,45 @@ def load_catalogue(db, lint, *, cache=None, full=False, append_only=False):
     return batch
 
 
-def enrich(live, kinds, paths, lint, previous=None, reuse_links=False):
-    previous = previous or {}
-    links = {} if reuse_links else lint.realization_links(live)
-    tables = {}
-    for key, r in live.items():
+def navigation(live, kinds, lint):
+    """Links for every live record, as `_meta` without revisions, programs, summaries or artifacts."""
+    links = lint.realization_links(live)
+    nav = {}
+    for key in live:
         kind = kinds[key]
-        if reuse_links:
-            prior = previous.get(key, {}).get("_meta", {})
-            r["_meta"] = {k: v for k, v in prior.items() if k not in ("revision", "changed")}
-            if kind == "map":
-                r["_meta"].update(problems={}, results=[])
-            if kind != "family":
-                continue
-        meta = r["_meta"] = r.get("_meta", links.get(key, {}))
-        fields = {
-            "family": "families objects", "object": "maps incoming", "question": "theorems",
-            "map": "objects algorithms circuits implementations kernels software benchmarks",
-            "algorithm": "circuits implementations", "circuit": "implementations",
-            "implementation": "kernels benchmarks", "kernel": "artifacts",
-        }
-        for field in fields.get(kind, "").split():
+        meta = nav[key] = links.get(key, {})
+        for field in NAV_FIELDS.get(kind, "").split():
             meta.setdefault(field, [])
         if kind == "object":
             meta["operations"] = {}
-        before = previous.get(key, {}).get("_meta", {})
-        if kind == "map":
-            if r["definition"]["type"] == "straight-line-program":
-                meta["program"] = before["program"] if "program" in before else lint.program(r["definition"], paths[key])
-            meta.update(arity=len(r["inputs"]), problems={}, results=[])
-        if kind == "circuit":
-            meta["program"] = before["program"] if "program" in before else normalized(asdict(lint.circuit_program(r, paths[key])))
-        if kind == "family" and r.get("censuses"):
-            folder = paths[key].parent
-            for path in folder.rglob("*"):
-                if path.is_file() and path != paths[key]:
-                    relative = path.relative_to(folder)
-                    tables[f"families/{key}/{relative}"] = inside(folder, relative)
-            if key in previous:
-                continue
-            for c in r["censuses"]:
-                require(digest(inside(folder, c["table"]).read_bytes()) == c["sha256"],
-                        f"{key}: census digest mismatch")
-
-    if reuse_links:
-        return tables
-
-    def meta(k):
-        return live[k]["_meta"]
-
     for key in sorted(live, key=str):
         r = live[key]
         kind = kinds[key]
         if kind == "map" and r["definition"]["type"] == "object-operation":
             d = r["definition"]
-            meta(d["object"])["operations"].setdefault(d["operation"], []).append(key)
+            nav[d["object"]]["operations"].setdefault(d["operation"], []).append(key)
         if kind == "object":
             for f in r.get("families", []):
-                meta(f)["objects"].append(key)
+                nav[f]["objects"].append(key)
             for edge in r.get("relationships", []):
-                meta(edge["object"])["incoming"].append({**edge, "object": key})
+                nav[edge["object"]]["incoming"].append({**edge, "object": key})
         if kind == "family" and "parent" in r:
-            meta(r["parent"])["families"].append(key)
+            nav[r["parent"]]["families"].append(key)
         if kind == "theorem":
-            meta(r["question"])["theorems"].append(key)
-    return tables
+            nav[r["question"]]["theorems"].append(key)
+    return nav
+
+
+def program_file(kind, record):
+    """The separate program file of a circuit or of a map defined by a straight-line program."""
+    if kind == "circuit":
+        return record["file"]
+    if kind == "map" and record["definition"]["type"] == "straight-line-program":
+        return record["definition"]["file"]
+    return None
+
+
+def program(kind, record, path, lint):
+    if kind == "map":
+        return lint.program(record["definition"], path)
+    return normalized(asdict(lint.circuit_program(record, path)))

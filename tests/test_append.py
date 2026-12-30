@@ -1,14 +1,19 @@
 """Exercise the real database and static API together when the sibling project is available."""
 from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from generator import __main__ as cli
+from generator.common import digest
+from generator.incremental import state_path
 from generator.schemas import Contract
 from generator.storage import load_state
 
@@ -65,18 +70,121 @@ class AppendPublication(unittest.TestCase):
                      runs=[dict(date="2026-12-25", origin="opentanuki", outcome="passed")])
             self.write(f"verifications/{vid}.yml", v)
 
-    def publish(self, n, mode=None, extra=()):
+    def publish(self, n, mode=None, extra=(), out=None, pinned=False):
+        """Publish with revision n. With `pinned`, the update ID and clock depend only on n."""
         from tools import lint
+        out = out or self.out
         args = ["generator", "--database", str(self.db), "--proof-graphs", str(self.root),
-                "--output", str(self.out), "--cache", str(self.cache)]
+                "--output", str(out), "--cache", str(self.cache)]
         args.extend(extra)
         if mode:
             args.append(mode)
         def revision(path, provided):
             return str(n)*40 if path == self.db else "a"*40
-        with patch.object(lint, "ROOT", self.db), patch.object(cli, "revision", revision), patch.object(sys, "argv", args):
+
+        class Clock:
+            @staticmethod
+            def now(tz=None):
+                return datetime(2026, 12, 1, tzinfo=timezone.utc) + timedelta(hours=n)
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(lint, "ROOT", self.db))
+            stack.enter_context(patch.object(cli, "revision", revision))
+            stack.enter_context(patch.object(sys, "argv", args))
+            if pinned:
+                stack.enter_context(patch.object(cli, "uuid", SimpleNamespace(
+                    uuid4=lambda: SimpleNamespace(hex=f"{n:032x}"))))
+                stack.enter_context(patch.object(cli, "datetime", Clock))
             cli.main()
-        return load_state(self.out)
+        return load_state(out)
+
+    def tree(self, out):
+        root = out.resolve()
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    def test_edit_add_remove_matches_audit(self):
+        """An edit, an addition and a removal publish only what changed, and equal an audit byte for byte."""
+        from tools import lint
+        self.add(2)
+        self.add(3, proof=False)
+        self.publish(1, pinned=True)
+        twin = self.root / "twin" / "v1"
+        twin.parent.mkdir()
+        shutil.copytree(self.out.parent, twin.parent, symlinks=True, dirs_exist_ok=True)
+        shutil.copyfile(state_path(self.out, self.cache), state_path(twin, self.cache))
+        before = self.tree(self.out)
+        inode = (self.out / "maps/M000001.json").stat().st_ino
+        edited = json.loads((self.db / "results/R000002.yml").read_text())
+        edited["statement"] = "An edited statement."
+        self.write("results/R000002.yml", edited)
+        self.write("references/P000777.yml", dict(lint.load(self.db / "references/P000002.yml"), id="P000777"))
+        (self.db / "results/R000003.yml").unlink()
+        checked = []
+        original = Contract.check
+        def check(contract, name, data):
+            if isinstance(data, dict) and "id" in data:
+                checked.append(data["id"])
+            return original(contract, name, data)
+        with patch.object(cli, "load_state", side_effect=AssertionError("read the snapshot")), \
+                patch.object(Contract, "check", check):
+            manifest, files = self.publish(2, pinned=True)
+        # Only the edited and the new record need full validation. Changed links are checked alone.
+        self.assertEqual(sorted(checked), ["P000777", "R000002"])
+        log = json.loads((self.out / f"changes/{manifest['update']}.json").read_text())
+        self.assertEqual((log["added"], log["changed"]), (["P000777"], ["M000002", "R000002"]))
+        self.assertIn("index/results.json", log["refresh"])
+        self.assertNotIn("results/R000002.json", log["remove"])
+        self.assertEqual(inode, (self.out / "maps/M000001.json").stat().st_ino)
+        incremental = self.tree(self.out)
+        changed = {p for p in incremental if before.get(p) != incremental[p]}
+        self.assertLessEqual({p for p in changed if not p.startswith(("changes", "snapshots", "manifest"))},
+                             {"results/R000002.json", "references/P000777.json", "maps/M000002.json",
+                              "maps/M000002/bounds.json", "maps/M000002/kernels.json",
+                              "maps/M000002/performance.json", "maps/M000002/leaders.json",
+                              "index/results.json", "index/references.json"})
+        self.publish(2, "--full", out=twin, pinned=True)
+        self.assertEqual(self.tree(twin), incremental)
+        # A further append reuses the spare tree, and still matches an audit.
+        self.add(4)
+        self.publish(3, pinned=True)
+        self.publish(3, "--full", out=twin, pinned=True)
+        self.assertEqual(self.tree(twin), self.tree(self.out))
+
+    def test_unselected_records_are_retired_and_return(self):
+        """A published result whose check fails is retired with its verification, equals an audit, and returns."""
+        self.add(2)
+        self.publish(1, pinned=True)
+        twin = self.root / "twin" / "v1"
+        twin.parent.mkdir()
+        shutil.copytree(self.out.parent, twin.parent, symlinks=True, dirs_exist_ok=True)
+        shutil.copyfile(state_path(self.out, self.cache), state_path(twin, self.cache))
+        passing = json.loads((self.db / "verifications/V000002.yml").read_text())
+        self.write("verifications/V000002.yml", dict(passing, runs=[dict(passing["runs"][0], outcome="failed")]))
+        manifest, _ = self.publish(2, pinned=True)
+        for path in ("results/R000002.json", "verifications/V000002.json"):
+            meta = json.loads((self.out / path).read_text())["_meta"]
+            self.assertEqual((meta["retired"]["status"], meta["revision"]), ("unverified", 2))
+        log = json.loads((self.out / f"changes/{manifest['update']}.json").read_text())
+        self.assertEqual(log["retired"], ["R000002", "V000002"])
+        summaries = json.loads((self.out / "maps/M000002.json").read_text())["_meta"]["results"]
+        self.assertNotIn("R000002", [row["id"] for row in summaries])
+        index = json.loads((self.out / "index/results.json").read_text())
+        self.assertEqual(index["ids"]["R000002"]["status"], "unverified")
+        self.publish(2, "--full", out=twin, pinned=True)
+        self.assertEqual(self.tree(twin), self.tree(self.out))
+        self.write("verifications/V000002.yml", passing)
+        self.publish(3, pinned=True)
+        meta = json.loads((self.out / "results/R000002.json").read_text())["_meta"]
+        self.assertEqual((meta.get("retired"), meta["revision"]), (None, 3))
+
+    def test_published_record_removed_from_database_stops(self):
+        """The database retires records, so a published record whose source disappears stops the build."""
+        self.add(2)
+        self.publish(1, pinned=True)
+        (self.db / "results/R000002.yml").unlink()
+        (self.db / "verifications/V000002.yml").unlink()
+        for mode in (None, "--full"):
+            with self.assertRaisesRegex(Exception, "missing from the database"):
+                self.publish(2, mode)
 
     def test_warm_publication_and_full_equivalence(self):
         from tools import lint, publication

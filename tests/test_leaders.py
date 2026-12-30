@@ -10,7 +10,11 @@ from generator import leaderboard, leaders
 from generator.common import decode, encode
 from generator.leaders import project, select
 from generator.schemas import Contract
-from generator.storage import stage
+
+if __package__:
+    from .helpers import publish_files
+else:  # unittest discover -s tests
+    from helpers import publish_files
 
 
 MID = "M000001"
@@ -66,9 +70,9 @@ class Leaders(unittest.TestCase):
         self.state = self.build("first")
 
     def build(self, uid, previous=None, old=None, delta=None):
-        return stage(self.out, self.contract, previous or {}, old or {}, self.files, {}, {},
-                     dict(added=[], changed=[], retired=[]), self.inputs, uid, datetime.now(timezone.utc),
-                     incremental=previous is not None, leader_delta=delta)
+        # The publication state on disk replaces the previous manifest and files of the old interface.
+        return publish_files(self.out, self.contract, self.files, self.inputs, uid, datetime.now(timezone.utc),
+                             self.root / "state.sqlite3", leader_delta=delta)
 
     def lookup(self):
         return self.contract.check("leaders", decode(self.board.read_bytes()))

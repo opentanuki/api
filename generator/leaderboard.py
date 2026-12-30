@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from .common import decode, digest, encode, inside, pinned, require
 from .leaders import add, candidates
 from .native import check_profile, measurements
-from .storage import locked
+from .storage import locked, record_change
 
 
 def read(root, path):
@@ -118,6 +118,8 @@ def publish(out, mid, *, website=None, report=None):
                 tmp.write(updated)
             os.chmod(tmp.name, 0o644)
             os.replace(tmp.name, path)
+            # The spare tree catches up with this file at the next publication.
+            record_change(out, f"maps/{mid}/leaders.json")
         finally:
             Path(tmp.name).unlink(missing_ok=True)
         return True

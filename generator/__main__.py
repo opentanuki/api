@@ -6,12 +6,13 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .catalogue import checked_nodes, load_catalogue
+from .catalogue import Proofs, load_catalogue
 from .common import decode, digest, encode, pinned, require
 from .native import Native
-from .incremental import prepare, registry, save
-from .publish import build
+from .incremental import native_reset, prepare, registry
+from .publish import build, identity, previous_records
 from .schemas import Contract
+from .state import VERSION, Prior, code_fingerprints, schema_fingerprints
 from .storage import load_state, locked, stage
 
 
@@ -76,34 +77,52 @@ def main():
                 return
             require(not previous["kernels_revision"] or args.kernels, "Missing prior kernel registry")
             require(not previous["native_index"] or inventory, "Supply the native inventory")
-        _, old = load_state(out)
         from tools import lint, kernels
         require(Path(lint.ROOT) == db, "Loaded a different catalogue validator")
         batch = load_catalogue(db, lint, cache=args.cache, full=args.full, append_only=args.append_only)
-        records = batch.records
-        kinds = {k: s[0] for k, s in batch.sources.items()}
-        paths = {k: s[1] for k, s in batch.sources.items()}
-        plan, receipt = prepare(out, batch, previous, inputs, publication, args.full, args.append_only)
-        if args.kernels and not (plan and plan.native):
-            source = {} if plan and plan.registry_unchanged else {
-                k: v for k, v in records.items() if kinds[k] + "s" in kernels.DIRECTORIES.values()}
-            native.manifests = registry(args.kernels, kernels, source, plan, receipt, args.append_only)
-        native.checkpoint(plan, receipt, previous, inputs, old, args.append_only)
-        require((args.proof_graphs / "graphs").is_dir(), "Missing proof graphs")
-        contract = Contract()
-        print("Building and validating v1 responses", flush=True)
-        uid = uuid.uuid4().hex
-        need_proofs = not plan or not plan.proofs or any(kinds[k] in ("object", "theorem") for k in plan.added)
-        nodes = checked_nodes(args.proof_graphs) if need_proofs else {}
-        attest = publication.checked_attestations(proofs) if need_proofs else set()
-        result = build(records, kinds, paths, lint, nodes, attest,
-                       lint.load(db / "vocabulary/terms.yml"), native, old, uid, contract, publication, plan)
-        require(all(inputs[k] == v for k, v in sources().items()), "Sources moved during build")
-        manifest = stage(out, contract, previous, old, *result, inputs, uid, datetime.now(timezone.utc),
-                         incremental=plan is not None,
-                         leader_delta=native.delta if native.prior is not None else None)
-        receipt[1]["inventory"]["unbound"] = sorted(native.unbound)
-        save(receipt, manifest)
+        codes = code_fingerprints(lint)
+        plan, receipt, rows = prepare(out, batch, previous, inputs, publication, codes, args.full,
+                                      args.append_only)
+        state, data = receipt
+        try:
+            records = batch.records
+            kinds = {k: s[0] for k, s in batch.sources.items()}
+            paths = {k: s[1] for k, s in batch.sources.items()}
+            if plan.full:
+                # An audit reads and verifies the whole previous snapshot.
+                _, old = load_state(out)
+                prior = Prior.from_snapshot(out.resolve() if out.exists() else None, old,
+                                            {identity(r): r for r in previous_records(old)})
+            else:
+                prior = Prior(out.resolve(), state.outputs(), rows)
+            if native_reset(plan, prior, records, kinds):
+                plan.native = False
+                incremental = None
+            else:
+                incremental = None if plan.full else plan
+            if args.kernels and not (incremental and incremental.native):
+                source = {} if incremental and incremental.registry_unchanged else {
+                    k: v for k, v in records.items() if kinds[k] + "s" in kernels.DIRECTORIES.values()}
+                native.manifests = registry(args.kernels, kernels, source, incremental, receipt, args.append_only)
+            native.checkpoint(incremental, receipt, previous, inputs, prior, args.append_only)
+            require((args.proof_graphs / "graphs").is_dir(), "Missing proof graphs")
+            contract = Contract()
+            print("Building and validating v1 responses", flush=True)
+            uid = uuid.uuid4().hex
+            result = build(records, kinds, paths, lint, Proofs(args.proof_graphs, proofs, publication),
+                           lint.load(db / "vocabulary/terms.yml"), native, prior, uid, contract, publication,
+                           plan, batch.root, batch.files, codes, schema_fingerprints(contract.schemas),
+                           leader_delta=native.delta if native.prior is not None else None)
+            require(all(inputs[k] == v for k, v in sources().items()), "Sources moved during build")
+            data["inventory"]["unbound"] = sorted(native.unbound)
+            saved = dict(meta=dict(version=VERSION, codes=codes, policy=batch.policy, **data),
+                         passed_rows=plan.passed_rows, passed_removed=plan.passed_removed)
+            manifest = stage(out, contract, previous, result, inputs, uid, datetime.now(timezone.utc),
+                             state, saved)
+        finally:
+            state.close()
+        print(f"Rebuilt {result.materialized} records and rewrote {len(result.writes)} of "
+              f"{len(result.outputs)} snapshot files", flush=True)
         print("Built", uid, "in", out)
         print(manifest["statistics"])
 
