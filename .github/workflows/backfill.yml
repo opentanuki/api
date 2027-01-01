@@ -1,0 +1,52 @@
+name: Backfill fallback
+on:
+  workflow_dispatch:
+    inputs:
+      after:
+        description: Published checkpoint
+        required: true
+        type: string
+      wake:
+        description: Next publication window plus two minutes (Unix time)
+        required: true
+        type: string
+
+# Only the latest confirmed checkpoint can need a fallback. Waiting here
+# leaves the publisher free to handle pushes, manual runs and normal cron.
+concurrency:
+  group: static-v1-backfill-fallback
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  wait:
+    if: github.repository == 'opentanuki/api' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 36
+    steps:
+      - name: Wait until the next scheduled publication is due
+        env:
+          WAKE: ${{ inputs.wake }}
+          AFTER: ${{ inputs.after }}
+        run: |
+          [[ "$AFTER" =~ ^[0-9]{12}-[0-9a-f]{32}$ ]]
+          [[ "$WAKE" =~ ^[1-9][0-9]{9}$ ]]
+          delay=$((WAKE - $(date +%s)))
+          [[ "$delay" -le 1920 ]]
+          if (( delay > 0 )); then sleep "$delay"; fi
+
+  dispatch:
+    needs: wait
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Request a guarded append on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AFTER: ${{ inputs.after }}
+        run: |
+          gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f mode=update -f limit=64 -f after="$AFTER"

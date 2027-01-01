@@ -86,6 +86,62 @@ class Releases(unittest.TestCase):
             self.assertTrue(github.probe(self.work, "update", 1)["active"])
             self.assertFalse(github.probe(self.work, "update", 0)["active"])
 
+    def test_backfill_wakes_after_next_half_hour_boundary(self):
+        now = datetime(2027, 1, 1, 23, 24, tzinfo=timezone.utc)
+        for step in range(3):
+            start = now + timedelta(minutes=30 * step)
+            window = github.slot(start)
+            self.assertEqual(github.slot(start - timedelta(seconds=1)), window - 1)
+            self.assertEqual(github.slot(start + timedelta(seconds=1799)), window)
+            self.assertEqual(github.next_wake(window), int(start.timestamp()) + 1920)
+
+    def test_timer_only_for_pending_work_with_positive_limit(self):
+        self.cursor["failed"]["x86_64"] = [["I000003", "failed"]]
+        for limit, pending, armed in [(64, [], False), (0, [["I000001", "a"]], False),
+                                      (64, [["I000001", "a"]], True)]:
+            self.cursor["pending"] = {"x86_64": [], "aarch64": pending}
+            emitted = {}
+            with patch.object(cli, "output", side_effect=emitted.__setitem__):
+                cli.deployment(self.name, dict(limit=limit, slot=77), self.cursor)
+            self.assertEqual(emitted, dict(name=self.name, wake=github.next_wake(77))
+                             if armed else dict(name=self.name))
+
+    def test_backfill_and_cron_share_one_window(self):
+        self.cursor["pending"]["aarch64"] = [["I000001", "path"]]
+        with patch.dict("os.environ", GITHUB_SHA="c"*40), patch.object(
+                github, "heads", return_value=self.heads) as heads, patch.object(
+                github, "current", return_value=(self.cursor, self.name, True)):
+            # A legacy checkpoint has no slot. Either event can resume it.
+            fallback = github.probe(self.work, "update", 64, after=self.name)
+            self.assertTrue(fallback["active"])
+            self.assertTrue(github.probe(self.work, "update", 64, scheduled=True)["active"])
+            self.cursor["slot"] = fallback["slot"]
+            with patch.object(github, "slot", return_value=fallback["slot"]):
+                heads.reset_mock()
+                self.assertFalse(github.probe(self.work, "update", 64, scheduled=True)["active"])
+                self.assertFalse(github.probe(self.work, "update", 64, after=self.name)["active"])
+                heads.assert_not_called()
+                self.assertTrue(github.probe(self.work, "update", 64)["active"])
+            with patch.object(github, "slot", return_value=fallback["slot"] + 1):
+                self.assertTrue(github.probe(self.work, "update", 64, after=self.name)["active"])
+                self.assertTrue(github.probe(self.work, "update", 64, scheduled=True)["active"])
+
+    def test_continuation_requires_live_matching_pending_checkpoint(self):
+        new = github.prefix(dict(self.cursor, generation=3))
+        with patch.object(github, "heads", side_effect=AssertionError("unnecessary source lookup")), \
+                patch.object(github, "current") as current:
+            current.return_value = (self.cursor, self.name, True)
+            self.assertFalse(github.probe(self.work, "update", 64, after=self.name)["active"])
+            self.cursor["pending"]["aarch64"] = [["I000001", "path"]]
+            self.assertFalse(github.probe(self.work, "update", 64, after=new)["active"])
+            current.return_value = (self.cursor, self.name, False)
+            self.assertFalse(github.probe(self.work, "update", 64, after=self.name)["active"])
+            for mode in ("bootstrap", "retry", "rehearse"):
+                with self.assertRaisesRegex(ValueError, "continuation"):
+                    github.probe(self.work, mode, 64, after=self.name)
+            with self.assertRaisesRegex(ValueError, "continuation"):
+                github.probe(self.work, "update", 64, after="bad")
+
     def test_queue_is_independent_per_target(self):
         self.cursor["pending"] = {"aarch64": [["I000001", "a"]]}
         self.cursor["failed"] = {"x86_64": [["I000002", "b"]]}

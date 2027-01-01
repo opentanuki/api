@@ -68,9 +68,25 @@ manifest expiry. A new catalogue entry needs no tag or client release.
 
 Idle runs read the cursor and repository heads. New registry paths go ahead
 of the initial backlog. Each scheduled update takes up to 64 implementations
-per architecture (Linux x86-64 and Linux ARM64) at minutes 13 and 43 of each
+per architecture (Linux x86-64 and Linux ARM64) at minutes 24 and 54 of each
 hour. Manual updates accept a limit from 0 to 64 per architecture, defaulting
 to 64. The two queues advance independently from the signed checkpoint.
+
+While a queue still has work, each confirmed publication with a positive
+limit starts one [fallback timer](.github/workflows/backfill.yml). A temporary
+Actions runner waits outside the publication lock until two minutes after
+the next scheduled start. A separate job requests an ordinary `update` on
+`main` using the repository token. Only the dispatch jobs need Actions write
+access. Neither checks out source code or receives the signing key.
+
+The publisher serializes both triggers. Before checking source revisions it
+skips a fallback whose checkpoint has been superseded, has no live marker,
+or has no remaining work. A scheduled run and a fallback share a half-hour
+window recorded in the signed checkpoint, so only one can publish in that
+window. The timer stops when the queues drain. Manual updates with the
+`after` field blank can still run immediately. If the chain stops after a
+failure, inspect the failed run and use `update` to resume from the checkpoint.
+
 The builder supports ABI 3 row-major float32 and float64 kernels with scalar
 fallback and the SIMD backends tested on that runner. The source revision
 comes from the database. The builder withholds inconsistent registrations,

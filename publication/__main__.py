@@ -27,7 +27,8 @@ def schedule():
     mode = os.environ.get("MODE") or "update"
     limit = int(os.environ.get("LIMIT") or MAX_BATCH_SIZE)
     require(mode in ("bootstrap", "update", "retry", "rehearse"), "Bad mode")
-    request = github.probe(TRANSFER, mode, limit)
+    request = github.probe(TRANSFER, mode, limit, scheduled=os.getenv("GITHUB_EVENT_NAME") == "schedule",
+                           after=os.getenv("AFTER_CHECKPOINT", ""))
     (TRANSFER / "request.json").write_bytes(encode(request))
     output("active", request["active"])
     output("heads", request["heads"])
@@ -46,6 +47,12 @@ def select():
     targets = [target for target, jobs in chosen["todo"].items() if jobs]
     output("targets", targets)
     print("Selected", {t: len(jobs) for t, jobs in chosen["todo"].items()})
+
+
+def deployment(name, request, cursor):
+    output("name", name)
+    if request["limit"] and any(cursor["pending"].values()):
+        output("wake", github.next_wake(request["slot"]))
 
 
 def stage(temp, rehearsal):
@@ -81,13 +88,15 @@ def stage(temp, rehearsal):
     else:
         require(request["mode"] in ("bootstrap", "rehearse"), "Refusing an implicit bootstrap")
     if request["recover"]:
-        restore(work, previous, signer, receipt)
+        cursor = restore(work, previous, signer, receipt)
         pages(work, BASE / "site")
-        output("name", request["name"])
+        deployment(request["name"], request, cursor)
         return
     expected = plan(BASE / "kernels", request["heads"], old, request["limit"], request["mode"] == "retry")
     require(dict(expected, tag=chosen["tag"]) == chosen, "Queue changed")
     cursor = publish(BASE, work, chosen, BASE / "builds", pem, receipt, previous)
+    if not rehearsal:
+        cursor["slot"] = request["slot"]
     pages(work, BASE / "site")
     envelope = seal(work, sealed, signer, cursor)
     for target, jobs in cursor["failed"].items():
@@ -102,7 +111,7 @@ def stage(temp, rehearsal):
         return
     os.environ["GH_TOKEN"] = token
     name = github.commit(work, chosen["tag"], cursor, envelope, sealed, receipt is None)
-    output("name", name)
+    deployment(name, request, cursor)
 
 
 def main(command):

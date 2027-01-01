@@ -13,8 +13,12 @@ on:
         type: number
         default: 64
         required: true
+      after:
+        description: Automatic backfill checkpoint (leave blank for manual updates)
+        type: string
+        required: false
   schedule:
-    - cron: '13,43 * * * *'
+    - cron: '24,54 * * * *'
   push:
     branches: [main]
     paths: ['.github/workflows/pages.yml', 'publication/**', 'generator/**', 'signing/**', 'schemas/**']
@@ -70,6 +74,7 @@ jobs:
         id: probe
         env:
           GH_TOKEN: ${{ github.token }}
+          AFTER_CHECKPOINT: ${{ inputs.after }}
         run: |
           python -m pip install -r requirements.txt
           python -m publication probe
@@ -154,6 +159,7 @@ jobs:
       contents: write
     outputs:
       publication: ${{ steps.stage.outputs.name }}
+      wake: ${{ steps.stage.outputs.wake }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -249,3 +255,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PUBLICATION: ${{ needs.package.outputs.publication }}
         run: python -m publication ack
+
+  arm-backfill:
+    needs: [package, confirm]
+    if: >-
+      !cancelled() && needs.confirm.result == 'success' &&
+      needs.package.outputs.wake != '' && needs.package.outputs.publication != ''
+    permissions:
+      actions: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Arm a single fallback outside the publication lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AFTER: ${{ needs.package.outputs.publication }}
+          WAKE: ${{ needs.package.outputs.wake }}
+        run: |
+          gh workflow run backfill.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f after="$AFTER" -f wake="$WAKE"

@@ -83,8 +83,19 @@ def heads():
     return refs
 
 
-def probe(dest, mode, limit):
+def slot(now):
+    """Half-hour UTC windows starting at :24 and :54, matching pages.yml."""
+    return (int(now.timestamp()) - 24 * 60) // 1800
+
+
+def next_wake(window):
+    return (window + 1) * 1800 + (24 + 2) * 60
+
+
+def probe(dest, mode, limit, *, scheduled=False, after=""):
     check_limit(limit)
+    require(not after or (mode == "update" and re.fullmatch(PREFIX, after)),
+            "A continuation requires an update and a checkpoint name")
     if mode == "rehearse":
         return dict(active=True, recover=False, heads=heads(), name="", mode=mode, limit=1)
     if mode == "bootstrap":
@@ -94,12 +105,20 @@ def probe(dest, mode, limit):
         old, name, deployed = {}, "", True
     else:
         old, name, deployed = current(dest)
+    window = slot(datetime.now(timezone.utc))
+    if after and (name != after or not deployed or not any(old["pending"].values())):
+        print("Skipping stale or drained backfill continuation")
+        return dict(active=False, recover=False, heads=old["heads"], name=name, mode=mode, limit=limit)
+    if (after or scheduled) and deployed and old.get("slot", -1) >= window:
+        print("Already published in this half-hour window")
+        return dict(active=False, recover=False, heads=old["heads"], name=name, mode=mode, limit=limit)
     refs = heads()
     active = (not deployed or mode in ("bootstrap", "retry") or old.get("heads") != refs
               or old.get("api_revision") != os.environ["GITHUB_SHA"]
               or (limit > 0 and any(old["pending"].values()))
               or datetime.now(timezone.utc) >= datetime.fromisoformat(old["renew_after"]))
-    return dict(active=bool(active), recover=not deployed, heads=refs, name=name, mode=mode, limit=limit)
+    return dict(active=bool(active), recover=not deployed, heads=refs, name=name, mode=mode,
+                limit=limit, slot=window)
 
 
 def snapshot(work, cursor):
