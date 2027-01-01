@@ -2,13 +2,12 @@
 
 This page describes how the files of the API are generated from the Open TANUKI
 database and its sibling repositories, how they are checked and signed, and how
-they are deployed. It is written for the maintainers who publish the API, for
-the [production publisher](PRODUCTION.md), and for
-contributors who want to preview a change in a local copy. The files meet the
+to preview the static output locally. The [publication guide](PRODUCTION.md)
+describes the required GitHub Pages deployment model. The files meet the
 contract of [SPECIFICATION.md](SPECIFICATION.md), which this page does not
 restate.
 
-Publication is continuous and incremental, so every accepted change can reach
+The goal is continuous, incremental publication so every accepted change can reach
 clients within minutes while a publication recomputes only what that change
 affects. There are no tags or scheduled releases: a kernel build, a new
 measurement, and a mathematical contribution each update the API on their own.
@@ -235,7 +234,7 @@ a library stays discoverable.
 
 ### Libraries
 
-The production publisher builds and tests each new implementation from its
+The local publisher builds and tests each new implementation from its
 pinned commit in the kernels repository. The library contains the backends
 tested on the target. It remains unchanged when a new result is added.
 
@@ -428,13 +427,13 @@ tested before a trusted key is removed.
 A publication is deployed only after its checks pass, and the deployment never
 lets a client see parts of two publications.
 
-The production command verifies appended inputs and changes, signs the new
-manifest and affected boards in the staging tree, then switches the static
-host to the complete tree. The inventory binds each binary and release check
+The local publisher verifies appended inputs and changes, signs the new
+manifest and affected boards in the staging tree, then switches the local
+symlink to the complete tree. The inventory binds each binary and release check
 to its digest. Unchanged assets stay linked. Change logs are kept for 90 days
 and replaced snapshots for one day. The unsigned generator remains available
-for local previews. See [PRODUCTION.md](PRODUCTION.md) for the installation,
-timer and recovery commands.
+for local previews. See [PRODUCTION.md](PRODUCTION.md) for the free, static
+GitHub Pages deployment requirements and current implementation status.
 
 ## Changing the generator
 

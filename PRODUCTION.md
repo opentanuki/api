@@ -1,12 +1,44 @@
 # Serving Open TANUKI v1
 
+## Required deployment model
+
+Keep v1 entirely static, free and hosted on GitHub Pages. This requirement
+applies both to the public API and to future changes to its publisher. No
+persistent server, self-hosted runner, daemon, paid storage service or
+request-time backend may be required.
+
+* Serve the API metadata on Pages. Clients fetch signed binary descriptors
+  and download immutable libraries for local execution. GitHub Releases
+  can host binary assets separately to keep the Pages site small.
+* Run publication on temporary standard GitHub Actions runners. Build and
+  test only new binaries. Normal additions must perform zero revalidation
+  of existing catalogue entries, even after a runner is discarded.
+* Preserve authenticated publication checkpoints between jobs. Keep sensitive
+  state and signing keys private. An evictable cache alone is insufficient.
+  Stop if the checkpoint is unavailable. Never fall back to a full audit.
+* Check the [Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
+  before deploying. A full Pages artifact upload must not force a full
+  catalogue validation or a rebuild of previously published binaries.
+
+## Implementation status
+
+The generator produces static files. The existing workflows test generation,
+signing and incremental builds in temporary directories. They do not deploy
+Pages, publish release assets or persist protected checkpoints across runs.
+The GitHub Pages publication workflow remains to be implemented.
+
+## Earlier single-host prototype
+
+The following instructions document the earlier prototype for reference
+only. Do not provision this setup for Open TANUKI production.
+
 The production command publishes a static tree at `https://api.opentanuki.com/v1/`.
 A systemd timer checks the three source repositories one minute after the
 preceding run finishes. Only the publisher needs persistent storage and Python.
 The website can stay on GitHub Pages. This setup needs no GitHub write token,
 PyPI token or cloud storage account.
 
-## First installation
+### Prototype installation
 
 Use a dedicated Linux host with glibc on x86-64 or aarch64, Python 3.12 with
 venv, a C compiler, CMake, Make, binutils, Git, systemd and Caddy. Choose the
@@ -56,7 +88,7 @@ sudo -u opentanuki /srv/opentanuki/venv/bin/python -m signing.keys verify \
 sudo journalctl -u opentanuki-api.service -n 40
 ```
 
-## What each update does
+### What each prototype update does
 
 * Fetch and fast-forward the trusted database, proof graphs and kernels
   checkouts. The API code itself is upgraded separately. A second publisher
@@ -92,7 +124,7 @@ sudo journalctl -u opentanuki-api.service -n 40
   21 days even without source changes. Renewal reuses the previous rankings.
   Keep the timer running and monitor failures and the manifest expiry.
 
-## Operator actions
+### Prototype maintenance
 
 Run manual commands from `/srv/opentanuki/api` as the publisher account with
 the virtual environment on PATH. Stop the timer during maintenance. For example,
