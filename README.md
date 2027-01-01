@@ -26,6 +26,9 @@ repositories and holds the Python package, and the
 [database](https://github.com/opentanuki/database) holds the records that the
 API publishes.
 
+For installation, signing and automatic publication of new binaries, see the
+[production guide](PRODUCTION.md).
+
 ## Looking something up
 
 Quaternion multiplication over the real numbers has tensor rank 8, and a client

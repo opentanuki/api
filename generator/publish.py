@@ -210,7 +210,7 @@ class Builder:
             else:
                 nav_fp = row.nav
             if kind == "kernel":
-                art_fp = row.art if self.plan.native else fingerprint(self.artifacts.get(key, []))
+                art_fp = (row.art if self.reuse_artifacts(key) else fingerprint(self.artifacts.get(key, [])))
             else:
                 art_fp = None
             parts = dict(body=body_fp, nav=nav_fp, prog=self.program_fp(key, kind, r),
@@ -237,7 +237,7 @@ class Builder:
                 else:
                     meta["program"] = program(kind, r, self.paths[key], self.lint)
             if kind == "kernel":
-                meta["artifacts"] = (before["_meta"]["artifacts"] if self.plan.native
+                meta["artifacts"] = (before["_meta"]["artifacts"] if self.reuse_artifacts(key)
                                      else self.artifacts.get(key, []))
             if extras is not None:
                 meta.update(extras)
@@ -288,7 +288,9 @@ class Builder:
         plan, prior, lint, kinds = self.plan, self.prior, self.lint, self.kinds
         self.skip_links = self.links_unchanged()
         self.reuse = set()
-        if self.skip_links:
+        reuse_proofs = (plan.append_only and plan.proofs and plan.same("evidence")
+                        and not any(kinds[k] == "reference" for k in plan.added))
+        if self.skip_links or reuse_proofs:
             for key, kind in kinds.items():
                 row = self.rows.get(ident_of(key))
                 if kind in ("object", "theorem") and key not in plan.added and row and row.locator and not row.retired:
@@ -407,13 +409,22 @@ class Builder:
                     return False
         return True
 
+    def reuse_artifacts(self, key):
+        return self.plan.native or (self.native.prior is not None and key not in self.plan.added
+                                    and self.nav[key]["map"] not in self.native.touched)
+
     def attach_native(self):
         """Reuse every artifact while the native inputs are unchanged. Otherwise verify the new ones."""
         self.artifacts = {}
-        if self.plan.native:
+        if self.plan.native or self.native.prior is not None:
             for path in self.prior.paths("artifacts/"):
                 self.keep(path)
+        if self.plan.native:
             return
+        if self.native.prior is not None:
+            for key in self.plan.added:
+                if key in self.live and self.kinds[key] in ("kernel", "implementation"):
+                    self.native.touched.add(self.nav[key]["map"])
         holders = {}
         for key, r in self.live.items():
             if self.kinds[key] == "kernel":
@@ -619,6 +630,13 @@ class Builder:
                             f"{key}: census digest mismatch")
 
     def result(self, stats, changes):
+        if self.plan.native or self.native.prior is not None:
+            for prefix in ("binaries/", "checks/"):
+                for path in self.prior.paths(prefix):
+                    self.tables[path] = (None, self.prior.output[path].fp)
+        for path, asset in self.native.assets.items():
+            self.tables[path] = asset
+            self.table_writes.add(path)
         removed_rows = set(self.rows) - set(self.new_rows)
         rows = {i: row for i, row in self.new_rows.items() if self.full or self.rows.get(i) != row}
         old_files = {p for p, o in self.prior.output.items() if o.kind == "file"} if not self.full else \

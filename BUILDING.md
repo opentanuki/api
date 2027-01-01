@@ -3,7 +3,7 @@
 This page describes how the files of the API are generated from the Open TANUKI
 database and its sibling repositories, how they are checked and signed, and how
 they are deployed. It is written for the maintainers who publish the API, for
-the GitHub Actions workflow that signs and deploys each publication, and for
+the [production publisher](PRODUCTION.md), and for
 contributors who want to preview a change in a local copy. The files meet the
 contract of [SPECIFICATION.md](SPECIFICATION.md), which this page does not
 restate.
@@ -235,16 +235,13 @@ a library stays discoverable.
 
 ### Libraries
 
-The kernels repository builds, tests, and uploads libraries separately from the
-API. Implementations and instruction sets are grouped by map and target platform
-where practical, the exports are extracted from the tested build itself, and the
-native interface and the scalar fallback are tested on the target, including the
-tails of vector loops. Only tested libraries are published, and a library stays
-the same when Open TANUKI changes without a change to its code or its build.
+The production publisher builds and tests each new implementation from its
+pinned commit in the kernels repository. The library contains the backends
+tested on the target. It remains unchanged when a new result is added.
 
-Each library is uploaded under an immutable name to the release assets of the
-kernels repository, and each digest has one signed descriptor. The uploaded
-bytes are verified after the upload, and the descriptor follows the [download
+Each library has an immutable digest URL on the API host and a signed
+descriptor. The API also accepts previously signed kernel release assets.
+The builder verifies the exact bytes and follows the [download
 contract](SPECIFICATION.md#downloading-and-verifying-libraries), naming the
 target platform, the runtime dependencies, the ABI, the source commit, and the
 exact exports. An existing URL is never pointed at different bytes.
@@ -398,11 +395,9 @@ its owner alone and encrypted when a passphrase variable is named. The tool
 prints the public key twice: as an entry for the trusted keys of the Python
 client in `opentanuki/_keys.py` and as an entry for the `keys` of `trust.json`.
 
-The publishing key exists only as a secret of the GitHub Actions workflow that
-signs publications, and a standby key exists only on the maintainer's own
-computer. Both public keys ship in the client, so the standby key can replace a
-lost or compromised publishing key at once, without waiting for a new client
-release to reach users.
+The timer uses an owner-only Ed25519 key in the private state directory.
+The test workflow generates an ephemeral key. Only public keys ship in the
+client. Provision a separate offline standby key before rotating signers.
 
 A file is signed by signing its exact bytes into an envelope, and an envelope is
 checked against the trust policy and a role:
@@ -415,7 +410,7 @@ python -m signing.keys verify --trust trust.json --role manifest manifest.signed
 
 The option `--add` adds a second signature to an existing envelope of the same
 bytes, which is how both keys sign during a rotation. After every publication
-the workflow signs `manifest.json` into `manifest.signed.json` and every changed
+the publisher signs `manifest.json` into `manifest.signed.json` and every changed
 `leaders.json` into `leaders.signed.json`, while the kernels build signs each
 descriptor. The manifest and each leaderboard carry an increasing `sequence` and
 an `expires` time, so the manifest is signed again before it expires even when
@@ -433,28 +428,13 @@ tested before a trusted key is removed.
 A publication is deployed only after its checks pass, and the deployment never
 lets a client see parts of two publications.
 
-A publication is checked in every link and digest of the new tree and in the
-paths that clients follow. The checks cover references, retired identifiers,
-census digests, the contents of the snapshot, signatures, and the joins of
-measurements, and they exercise the quaternion lookups from an object to a bound
-and from a map to a supported kernel. They also test unavailable CPU features, a
-wrong ABI, missing or undefined errors, unmet tolerances, stale indexes,
-corrupted downloads, and the reuse of a cached library offline. Finally, they
-confirm that a measurement-only update changes the selection without a new
-library and that a metadata-only update reuses the native inventory.
-
-A publication is deployed as one complete static tree. The contents of the
-resolved output directory are copied to `/v1/` on the host, whose headers are
-configured as the specification requires. The snapshot, its digest, the change
-log, and the manifest all come from the same inputs. The tree is deployed
-together, or with the manifest last on hosts that support ordered writes, and a
-failed check leaves the previous publication current. The build itself never
-deploys files or publishes a library.
-
-Change logs are kept for 90 days and each snapshot for one day after it is
-replaced, while libraries live outside the deployment, among the release assets
-of the kernels repository. An expired snapshot neither retires a kernel nor
-invalidates a cached library.
+The production command verifies appended inputs and changes, signs the new
+manifest and affected boards in the staging tree, then switches the static
+host to the complete tree. The inventory binds each binary and release check
+to its digest. Unchanged assets stay linked. Change logs are kept for 90 days
+and replaced snapshots for one day. The unsigned generator remains available
+for local previews. See [PRODUCTION.md](PRODUCTION.md) for the installation,
+timer and recovery commands.
 
 ## Changing the generator
 
@@ -462,8 +442,8 @@ The wire format of v1 stays fixed while the database and the generator change
 underneath it.
 
 The format comes from frozen copies of the database schemas, translated by the
-generator. The schemas in `schemas/` were copied under the MIT license from
-database commit `b5365ea643606da1aa700795d75561ffc129751e`, and
+generator. The schemas in `schemas/` match the MIT-licensed copies from
+database commit `b96e0511ff3a4683e8a64c39ed0912d85afb3d64`, and
 `generator/schemas.py` adds the API metadata and the generated document schemas,
 assigns public schema identifiers, and validates every response before
 publication. When a database schema changes, the translation changes with it

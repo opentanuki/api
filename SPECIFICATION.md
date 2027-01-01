@@ -135,7 +135,7 @@ which names the same library across every update of Open TANUKI.
 
 Every file has a fixed, case-sensitive path relative to the base URL
 `https://api.opentanuki.com/v1/`, and every file except the snapshots and the
-files of census families is UTF-8 JSON.
+files of census families and native libraries is UTF-8 JSON.
 
 A client checks the HTTP status before decoding a response and treats a failed
 request as saying nothing about the mathematics. An empty list in a successful
@@ -174,7 +174,9 @@ meets them:
 | | `maps/{id}/performance.json` | The timing and error measurements of those candidates. |
 | | `maps/{id}/leaders.json` | The current winners among the kernels of a map. |
 | | `maps/{id}/leaders.signed.json` | The exact bytes of `leaders.json` in a signature envelope. |
-| Downloads | `artifacts/{digest}.json` | The signed download and compatibility information of a native library. |
+| Downloads | `binaries/{digest}.so` | The immutable native library named by a signed descriptor. |
+| | `checks/{digest}.json` | The build stability report, including the artifact digest. |
+| | `artifacts/{digest}.json` | The signed download and compatibility information of a native library. |
 | Updates | `changes.json` | The updates of the last 90 days, newest first. |
 | | `changes/{update}.json` | The records and derived files that one update changed. |
 | | `snapshots/{update}/catalogue.json.gz` | A compressed copy of the whole Open TANUKI catalogue at one update. |
@@ -654,7 +656,8 @@ coefficients ordered 1, i, j, k, while the real scalar domain and the storage as
 
 Each row of `maps/{id}/performance.json` ties one kernel and one library to one
 experiment, and timing and stability can come from separate runs. The rows form
-a `measurements` array, each row links to the record of its `benchmark`, and a
+a `measurements` array, each row links to its `benchmark` (a catalogue
+benchmark ID or the digest path of a release stability check), and a
 row has these fields:
 
 | Fields | Meaning |
@@ -840,8 +843,9 @@ whose payload is the descriptor, which gives `sha256`, `size_bytes`, an HTTPS
 requirements, `abi_version`, `source_revision`, and `exports`. Each export
 identifies the map, algorithm, circuit, implementation, kernel, dtype, layout,
 required CPU features, and callable symbol, so one library can bundle several
-backends for one map. Its URL can point to a release asset of the kernels
-repository, which does not change with updates of Open TANUKI.
+backends for one map. Its URL can point to a digest-named shared library on the API host
+or a release asset of the kernels repository. Neither URL changes with
+catalogue updates.
 
 A signature counts only if it was made by a key that the client ships, that has
 the right role, that is active in the manifest, and that has not been revoked.

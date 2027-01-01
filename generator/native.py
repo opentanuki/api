@@ -6,6 +6,7 @@ import re
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from .checks import ORIGIN, release_rows
 from .bounds import instance, specialization
 from .common import decode, digest, encode, inside, pinned, require
 
@@ -20,7 +21,8 @@ def verify(envelope, trust, contract):
     d = contract.check("descriptor", decode(raw.decode("utf-8")))
     require(pinned(d["source_revision"]) and d["exports"], "Missing pinned source or exports")
     require(re.fullmatch(r"https://github\.com/opentanuki/kernels/releases/download/[\w.+-]+/[\w.+-]+",
-                         d["url"]), "Unapproved artifact location")
+                         d["url"]) or (d["format"] == "so" and d["url"] == ORIGIN + d["sha256"] + ".so"),
+            "Unapproved artifact location")
     return d
 
 
@@ -62,6 +64,8 @@ class Native:
         self.prior = None
         self.touched = set()
         self.unbound = set()
+        self.assets = {}
+        self.restored = set()
 
     def checkpoint(self, plan, receipt, previous, inputs, old, append_only):
         """Only a trusted, prefix-preserving inventory can reuse signed exports and reports."""
@@ -84,36 +88,29 @@ class Native:
             for k in ("artifacts", "reports"):
                 self.inventory[k] = self.inventory.get(k, [])[before.get(k, 0):]
 
-    def restore(self, live, emit, published, available):
-        """Reconstruct export lookups from the previous publication, without opening binaries.
-
-        This reads every map's candidate and measurement index, so it runs only
-        when new signed artifacts or reports arrive.
-        """
-        for path in self.prior.paths("artifacts/"):
-            emit(path, "envelope", self.prior.get(path))
-        for path in self.prior.paths("maps/"):
-            if path.endswith("/performance.json"):
-                doc = self.prior.get(path)
-                self.rows[doc["map"]].extend(doc["measurements"])
-            elif path.endswith("/kernels.json"):
-                doc = self.prior.get(path)
-                for impl in doc["implementations"]:
-                    for kernel in impl["kernels"]:
-                        kid = kernel["id"]
-                        items = kernel["artifacts"]
-                        self.by_kernel[kid].extend(items)
-                        live[kid]["_meta"]["artifacts"] = [a["sha256"] for a in items]
-                        for a in items:
-                            sha = a["sha256"]
-                            published[sha] = a
-                            available.update((kid, sha, t, f) for t in a["data_types"] for f in a["layouts"])
+    def restore(self, mid, live, published, available):
+        """Read only the affected map. Other maps keep their candidate files and kernel links."""
+        base = f"maps/{mid}/"
+        if self.prior is None or mid in self.restored or not self.prior.exists(base + "kernels.json"):
+            return
+        self.restored.add(mid)
+        self.rows[mid].extend(self.prior.get(base + "performance.json")["measurements"])
+        for impl in self.prior.get(base + "kernels.json")["implementations"]:
+            for kernel in impl["kernels"]:
+                kid, items = kernel["id"], kernel["artifacts"]
+                self.by_kernel[kid].extend(items)
+                live[kid]["_meta"]["artifacts"] = [a["sha256"] for a in items]
+                for a in items:
+                    sha = a["sha256"]
+                    published.setdefault(sha, a)
+                    available.update((kid, sha, t, f) for t in a["data_types"] for f in a["layouts"])
 
     def attach(self, live, emit, contract):
         published = {}
         available = set()
         if self.prior is not None:
-            self.restore(live, emit, published, available)
+            for mid in self.touched:
+                self.restore(mid, live, published, available)
         revoked = self.trust["revocations"]
         for item in self.inventory.get("artifacts", []):
             env = item["envelope"]
@@ -126,12 +123,16 @@ class Native:
             raw = inside(self.folder, item["file"]).read_bytes()
             require(len(raw) == d["size_bytes"] and digest(raw) == sha, "Wrong artifact bytes")
             require(sha not in self.unbound, "Previously unbound measurements require a full rebuild")
-            require(sha not in published, "Duplicate artifact")
+            require(sha not in published and not (self.prior and self.prior.exists(f"artifacts/{sha}.json")),
+                    "Duplicate artifact")
+            if d["url"] == ORIGIN + sha + ".so":
+                self.assets[f"binaries/{sha}.so"] = (raw, sha)
             published[sha] = d
             emit(f"artifacts/{sha}.json", "envelope", env)
             for e in d["exports"]:
                 kid = e["kernel"]
                 self.touched.add(e["map"])
+                self.restore(e["map"], live, published, available)
                 k = live[kid]
                 impl = live[k["implementation"]]
                 m = self.manifests[impl["id"]]
@@ -156,12 +157,30 @@ class Native:
                     platform = {x: d[x] for x in ("os", "architecture", "abi_version", "libc",
                                                   "minimum_libc", "runtime") if x in d}
                     self.by_kernel[kid].append(dict(platform, sha256=sha, layouts=formats, data_types=types))
+            if "check" in item:
+                check = item["check"]
+                source = inside(self.folder, check["file"]).read_bytes()
+                require(digest(source) == check["sha256"], "Corrupt release check")
+                report = decode(source)
+                require(report["artifact"] == sha, "Check covers different library bytes")
+                path = f"checks/{check['sha256']}.json"
+                self.assets[path] = (source, check["sha256"])
+                for row in release_rows(d, report, path):
+                    m = self.manifests[live[row["kernel"]]["implementation"]]
+                    measurements(row)
+                    row["instance"] = instance(m["map"], specialization(live[m["map"]], params(live, m)))
+                    self.rows[m["map"]].append(row)
+                    self.delta[m["map"]].append(row)
         for report in self.inventory.get("reports", []):
             raw = inside(self.folder, report["file"]).read_bytes()
             require(digest(raw) == report["sha256"], "Report digest mismatch")
             for row in decode(raw):
                 kid, sha = row["kernel"], row["artifact"]
+                if self.prior and kid in live:
+                    self.restore(self.manifests[live[kid]["implementation"]]["map"], live, published, available)
                 if sha not in published:
+                    require(not self.prior or not self.prior.exists(f"artifacts/{sha}.json"),
+                            "Unmatched measurement")
                     self.unbound.add(sha)
                     continue
                 require((kid, sha, row["dtype"], row["layout"]) in available, "Unmatched measurement")

@@ -1,6 +1,7 @@
 """Plan a publication from the private publication state, separately from lint's cache."""
 from dataclasses import dataclass, field
 import os
+import subprocess
 
 from .common import digest, encode, require
 from .state import State, content, fingerprint
@@ -20,6 +21,7 @@ class Append:
     proofs: bool
     registry_unchanged: bool = False
     registry_append: bool = False
+    registry_base: str | None = None
     full: bool = False
     removed: set = field(default_factory=set)
     sources: dict = field(default_factory=dict)
@@ -92,6 +94,7 @@ def _prepare(state, batch, previous, inputs, publication, codes, full, append_on
         plan.native = (same_registry and unchanged("native_index", "trust_revision") and plan.same("native")
                        and changed.isdisjoint({"kernel", "implementation", "benchmark"}))
         plan.registry_unchanged = plan.registry_append = same_registry
+        plan.registry_base = previous["kernels_revision"]
     return plan, (state, data), rows
 
 
@@ -107,6 +110,15 @@ def check_response(contract, schema, current, prior):
         field = "measurements" if schema == "performance" else "implementations"
         seen = {encode(row) for row in prior[field]}
         contract.check(schema, dict(current, **{field: [r for r in current[field] if encode(r) not in seen]}))
+    elif schema == "bounds" and prior:
+        # Each summary, instance and interval is independently constrained.
+        changed = dict(current)
+        for field in ("results", "intervals"):
+            known = {encode(row) for row in prior[field]}
+            changed[field] = [row for row in current[field] if encode(row) not in known]
+        changed["instances"] = {k: v for k, v in current["instances"].items()
+                                if k not in prior["instances"] or v != prior["instances"][k]}
+        contract.check(schema, changed)
     elif schema == "index" and prior:
         changed = dict(current)
         for field in ("ids", "slugs", "aliases"):
@@ -160,8 +172,20 @@ def registry(folder, kernels, source, plan, receipt, append_only):
         return {}
     if plan and plan.registry_unchanged and prior is not None:
         return {row["id"]: row for _, row in prior.values()}
-    entries = {}
-    for p in sorted((folder / "kernels").glob("*/*/implementation.yml")):
+    # The CLI has pinned a clean tree. A Git diff detects edits and
+    # removals without statting, reading or parsing old implementation files.
+    if (append_only and plan and getattr(plan, "registry_base", None) and prior is not None
+            and (folder / ".git").exists()):
+        diff = subprocess.check_output(["git", "diff", "--no-renames", "--name-status", "-z",
+                                        plan.registry_base, "HEAD", "--", "kernels/*/*/implementation.yml"],
+                                       cwd=folder).decode().split("\0")
+        require(all(status == "A" for status in diff[:-1:2]), "Existing manifests changed")
+        entries = prior.copy()
+        paths = [folder / p for p in diff[1::2]]
+    else:
+        entries = {}
+        paths = sorted((folder / "kernels").glob("*/*/implementation.yml"))
+    for p in paths:
         name = p.parent.relative_to(folder).as_posix()
         raw = inside(folder, p.relative_to(folder)).read_bytes()
         sha = digest(raw)

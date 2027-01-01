@@ -76,7 +76,7 @@ def code_fingerprints(lint):
                                  "circuit_program")],
         "bounds": [files(generator, "bounds.py", "publish.py"),
                    files(tools, "checks.py", "expressions.py", "values.py")],
-        "native": [files(generator, "native.py", "bounds.py", "publish.py"), canonical],
+        "native": [files(generator, "native.py", "checks.py", "bounds.py", "publish.py"), canonical],
         "leaders": [files(generator, "leaders.py")],
         "snapshot": [files(generator, "storage.py"), zlib.ZLIB_RUNTIME_VERSION],
     }
