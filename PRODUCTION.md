@@ -67,8 +67,10 @@ manifest expiry. A new catalogue entry needs no tag or client release.
 | `rehearse` | Run an isolated first installation with a disposable key, without deploying or writing Releases. |
 
 Idle runs read the cursor and repository heads. New registry paths go ahead
-of the initial backlog. The default limit is 16 implementations on each of
-Linux x86-64 and Linux ARM64, with a configurable maximum of 32 per target.
+of the initial backlog. Each scheduled update takes up to 64 implementations
+per architecture (Linux x86-64 and Linux ARM64) at minutes 13 and 43 of each
+hour. Manual updates accept a limit from 0 to 64 per architecture, defaulting
+to 64. The two queues advance independently from the signed checkpoint.
 The builder supports ABI 3 row-major float32 and float64 kernels with scalar
 fallback and the SIMD backends tested on that runner. The source revision
 comes from the database. The builder withholds inconsistent registrations,

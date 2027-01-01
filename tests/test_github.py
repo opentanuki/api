@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from generator.common import digest, encode
+from generator.common import decode, digest, encode
 from generator.incremental import state_path
-from publication import github
+from publication import __main__ as cli, github
 from publication.publisher import identity
 from publication.queue import plan
 from publication.state import open_cursor, pages, restore, seal
@@ -94,6 +94,39 @@ class Releases(unittest.TestCase):
         self.assertEqual(selected["todo"]["aarch64"], [["I000001", "a"]])
         self.assertEqual(plan(None, self.heads, self.cursor, 1, True)["todo"]["x86_64"],
                          [["I000002", "b"]])
+
+    def test_scheduled_batch_preserves_each_queue_without_registry_reads(self):
+        jobs = [[f"I{i:06}", f"kernels/map-{i}/direct"] for i in range(1, 68)]
+        pending = {"x86_64": jobs, "aarch64": jobs[2:]}
+        self.cursor["pending"] = pending
+        transfer = self.root / "transfer"
+        with patch.dict("os.environ", GITHUB_SHA="c"*40, MODE="update", LIMIT=""), \
+                patch.object(cli, "TRANSFER", transfer), patch.object(cli, "output"), \
+                patch.object(github, "heads", return_value=self.heads), \
+                patch.object(github, "current", return_value=(self.cursor, self.name, True)), \
+                patch("publication.queue.git", side_effect=AssertionError("registry scan")), \
+                patch("publication.queue.load", side_effect=AssertionError("manifest reread")):
+            cli.schedule()
+            request = decode((transfer / "request.json").read_bytes())
+            self.assertEqual(request["limit"], 64)
+            self.assertTrue(request["active"])
+            batch = plan(None, self.heads, self.cursor, request["limit"])
+            tail = plan(None, self.heads, batch, request["limit"])
+            for target, queue in pending.items():
+                self.assertEqual(batch["todo"][target], queue[:64])
+                self.assertEqual(tail["todo"][target], queue[64:])
+                self.assertFalse(tail["pending"][target])
+            paused = plan(None, self.heads, self.cursor, 0)
+            self.assertEqual(paused["pending"], pending)
+            self.assertFalse(any(paused["todo"].values()))
+
+    def test_invalid_limit_rejected_before_planning_or_probing(self):
+        for limit in (-1, 65):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(ValueError, "0 to 64"):
+                    github.probe(self.work, "update", limit)
+                with self.assertRaisesRegex(ValueError, "0 to 64"):
+                    plan(None, self.heads, self.cursor, limit)
 
     def test_no_cursor_before_binary_and_checkpoint_upload_succeed(self):
         (self.work / "assets").mkdir()

@@ -13,6 +13,12 @@ from generator.schemas import Contract
 from .build import REFERENCE_FIXES, library
 
 TARGETS = ("x86_64", "aarch64")
+MAX_BATCH_SIZE = 64
+
+
+def check_limit(limit):
+    require(0 <= limit <= MAX_BATCH_SIZE,
+            f"Select 0 to {MAX_BATCH_SIZE} new implementations per architecture")
 
 
 def load(path):
@@ -54,7 +60,7 @@ def enqueue(repo, queue, head):
 
 def plan(repo, heads, old, limit, retry=False, targets=TARGETS):
     """No private checkpoint or previous binary is needed to plan a build."""
-    require(0 <= limit <= 32, "Invalid batch size")
+    check_limit(limit)
     q = dict(head=old.get("heads", {}).get("kernels"), pending=[], unsupported={})
     enqueue(repo, q, heads["kernels"])
     todo, pending, failed = {}, {}, {}

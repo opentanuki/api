@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from generator.common import decode, encode, require
 from . import github
 from .publisher import identity, publish, ROOT
-from .queue import git, plan, worker
+from .queue import MAX_BATCH_SIZE, git, plan, worker
 from .state import open_cursor, pages, restore, seal
 
 BASE = ROOT.parent
@@ -25,7 +25,7 @@ def output(name, value):
 def schedule():
     TRANSFER.mkdir()
     mode = os.environ.get("MODE") or "update"
-    limit = int(os.environ.get("LIMIT") or "16")
+    limit = int(os.environ.get("LIMIT") or MAX_BATCH_SIZE)
     require(mode in ("bootstrap", "update", "retry", "rehearse"), "Bad mode")
     request = github.probe(TRANSFER, mode, limit)
     (TRANSFER / "request.json").write_bytes(encode(request))

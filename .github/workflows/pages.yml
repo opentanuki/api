@@ -9,9 +9,9 @@ on:
         required: true
         default: update
       limit:
-        description: New implementations per architecture (0 to 32)
+        description: New implementations per architecture (0 to 64)
         type: number
-        default: 16
+        default: 64
         required: true
   schedule:
     - cron: '13,43 * * * *'
@@ -30,7 +30,7 @@ env:
   PYTHONUNBUFFERED: "1"
   PYTHONDONTWRITEBYTECODE: "1"
   MODE: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[check-pages]') && 'rehearse' || inputs.mode || 'update' }}
-  LIMIT: ${{ github.event.inputs.limit || '16' }}
+  LIMIT: ${{ github.event.inputs.limit || '64' }}
 
 jobs:
   plan:

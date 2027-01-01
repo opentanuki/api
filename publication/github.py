@@ -8,6 +8,7 @@ import subprocess
 
 from generator.common import decode, encode, inside, pinned, require
 from .publisher import REPOS
+from .queue import check_limit
 
 REPO = "opentanuki/api"
 STATE = "v1-publication-state"
@@ -83,7 +84,7 @@ def heads():
 
 
 def probe(dest, mode, limit):
-    require(0 <= limit <= 32, "Select 0 to 32 new implementations per architecture")
+    check_limit(limit)
     if mode == "rehearse":
         return dict(active=True, recover=False, heads=heads(), name="", mode=mode, limit=1)
     if mode == "bootstrap":
