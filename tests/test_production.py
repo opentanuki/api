@@ -14,6 +14,7 @@ from generator.incremental import check_response
 from generator.leaders import stability
 from generator.native import Native, params
 from generator.schemas import Contract
+from publication.build import prepare_reference
 from publication.queue import enqueue, git
 from signing.publication import Signer, public_base64
 
@@ -26,6 +27,13 @@ else:
 
 
 class Production(unittest.TestCase):
+    def test_reference_fix_is_scoped_to_one_build(self):
+        pin = "66a4ae8f4f54b6f536fa1ff8fd333f875799a5a4"
+        directory = "kernels/polynomial-interpolation-n4/direct"
+        with patch("subprocess.run", side_effect=AssertionError("unexpected Git lookup")):
+            self.assertIsNone(prepare_reference(self.root, self.root, pin, "kernels/other/direct"))
+            self.assertIsNone(prepare_reference(self.root, self.root, "b" * 40, directory))
+
     def test_registry_literal_preserves_circuit_instance(self):
         fixed = dict(d=1, g={"literal": "x"}, n=2)
         live = {"A011534": {}, "C012432": {"parameters": fixed}}

@@ -76,6 +76,15 @@ unavailable references and failed numerical tests. Check each workflow's
 warnings for entries that need correction. The API never relabels a mismatched
 implementation.
 
+For four-node polynomial interpolation (`I006475` at `66a4ae8`), the publisher
+compiles the original sources and then uses two Python reference files from
+[`ba919bb`](https://github.com/opentanuki/kernels/commit/ba919bb951034c0880ad7d131c44822408cbb354).
+The reference uses float64 intermediates for float32 inputs so cancellation
+does not erase the denominator in the regression case. The stability report
+records the revision and paths in `reference_override`. The binary descriptor
+keeps the database revision. This applies only to new builds and explicit
+retries of that implementation.
+
 Each successful batch has a unique `v1-native-…` prerelease. Its digest-named
 libraries and stability reports remain there. One signed descriptor per
 library binds its URL, digest, source revision and exported functions.

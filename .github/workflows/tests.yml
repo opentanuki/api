@@ -62,14 +62,18 @@ jobs:
             /references/P001974.yml
             /models/MOD000003/v1.yml
             /implementations/I000004.yml
+            /implementations/I006475.yml
             /kernels/K00001[6-9].yml
             /kernels/K000020.yml
+            /kernels/K03237[1-5].yml
             /algorithms/quaternion-multiplication-eight-products/
             /circuits/quaternion-multiplication-8-products/
       - uses: actions/checkout@v6
         with:
           repository: opentanuki/kernels
-          ref: 5d54d2d51e25cb630143ece1be1a08770215cc13
+          ref: ba919bb951034c0880ad7d131c44822408cbb354
+          # Build from the older database pin and test with the fixed reference.
+          fetch-depth: 0
           path: kernels
           persist-credentials: false
       - uses: actions/checkout@v6
@@ -87,4 +91,7 @@ jobs:
         working-directory: api
       - name: Publish signed quaternion library, run the client and append one result
         run: python -m tests.production_smoke
+        working-directory: api
+      - name: Verify the pinned four-node interpolation build and its stability report
+        run: python -m unittest -v tests.interpolation_smoke
         working-directory: api

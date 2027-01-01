@@ -16,6 +16,27 @@ from generator.native import layouts
 
 SAMPLES = 512
 
+# The database pin predates both wide=True and the map profile that uses it.
+# Only the stability runner reads these files, after the binary has been built.
+REFERENCE_FIXES = {
+    ("66a4ae8f4f54b6f536fa1ff8fd333f875799a5a4", "kernels/polynomial-interpolation-n4/direct"): {
+        "revision": "ba919bb951034c0880ad7d131c44822408cbb354",
+        "files": ["stability/definition.py", "stability/maps/polynomial_interpolation_n4.py"],
+    }
+}
+
+
+def prepare_reference(repo, source, revision, directory):
+    fix = REFERENCE_FIXES.get((revision, directory))
+    if fix is None:
+        return None
+    ref = fix["revision"]
+    subprocess.run(["git", "merge-base", "--is-ancestor", ref, "HEAD"], cwd=repo, check=True)
+    for path in fix["files"]:
+        data = subprocess.check_output(["git", "show", f"{ref}:{path}"], cwd=repo)
+        inside(source, path).write_bytes(data)
+    return fix
+
 
 def checkout(repo, revision, directory, mid, dest):
     require(pinned(revision) and re.fullmatch(r"kernels/[a-z0-9-]+/[a-z0-9-]+", directory)
@@ -67,12 +88,15 @@ def library(repo, directory, manifest, revision, jobs=2):
         lib = stage / "opentanuki_kernels/otkernels.so"
         raw = lib.read_bytes()
         require(0 < len(raw) <= 64 << 20, "Bad library size")
+        reference = prepare_reference(repo, source, revision, directory)
         run(sys.executable, "-m", "stability", "--map", family, "--samples", str(SAMPLES),
             "--seed", "44", "--output", work / "results.json")
         report = decode((work / "results.json").read_bytes())
         require(lib.read_bytes() == raw and report["commit"] == revision and report["map"] == family
                 and report["scalar_agreement"] is True and report["samples"] == SAMPLES
                 and report["seed"] == 44 and set(report["implementations"]) == {slug}, "Unverified build")
+        if reference is not None:
+            report["reference_override"] = reference
         symbols = subprocess.check_output(["nm", "-D", "--defined-only", lib], text=True)
         names = {line.split()[-1] for line in symbols.splitlines() if line.strip()}
         require({"ot_abi_version", "ot_implementation_at", "ot_implementation_count",

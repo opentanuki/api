@@ -10,7 +10,7 @@ import yaml
 from generator.common import decode, digest, encode, inside, pinned, require
 from generator.checks import RELEASES
 from generator.schemas import Contract
-from .build import library
+from .build import REFERENCE_FIXES, library
 
 TARGETS = ("x86_64", "aarch64")
 
@@ -137,7 +137,10 @@ def collect(root, selection, builds, signer, assets):
             d["url"] = RELEASES + selection["tag"] + "/" + sha + ".so"
             contract.check("descriptor", d)
             report = inside(folder, iid + ".json").read_bytes()
-            require(decode(report)["artifact"] == sha, "Wrong stability report")
+            check_report = decode(report)
+            require(check_report["artifact"] == sha and check_report["commit"] == revision
+                    and check_report.get("reference_override") == REFERENCE_FIXES.get((revision, directory)),
+                    "Wrong stability report")
             check = digest(report)
             for name, data in ((sha + ".so", raw), (check + ".json", report)):
                 with (assets / name).open("xb") as f:
