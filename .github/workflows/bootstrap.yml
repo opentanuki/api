@@ -59,7 +59,7 @@ jobs:
           Path("../private/trust.json").write_bytes(encode(dict(
               keys=dict(rehearsal=key), revocations=dict(keys=[], artifacts=[]))))
           PY
-      - name: Stage initial signed catalogue and first quaternion library
+      - name: Stage signed catalogue, editorial assessments and first quaternion library
         working-directory: api
         run: |
           python -m production bootstrap --state ../private --output ../web/v1 --key-id rehearsal --limit 1

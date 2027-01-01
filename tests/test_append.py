@@ -101,6 +101,18 @@ class AppendPublication(unittest.TestCase):
         root = out.resolve()
         return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
+    def test_assessment_may_cite_a_database_only_result(self):
+        # R000001 is accepted editorially but lacks a matching Lean verification.
+        square = dict(self.fixture.square, complexity_assessment=self.fixture.review)
+        obj = dict(self.fixture.obj, specialized_assessments=[self.fixture.review])
+        self.write("maps/quaternion-squaring/map.yml", square)
+        self.write("objects/quaternions/object.yml", obj)
+        _, files = self.publish(1)
+        self.assertNotIn("results/R000001.json", files)
+        self.assertEqual(files["maps/M000002.json"]["complexity_assessment"]["based_on"], ["R000001"])
+        self.assertEqual(files["objects/O000004.json"]["specialized_assessments"][0]["based_on"], ["R000001"])
+        self.assertEqual(files["maps/M000002/bounds.json"]["results"], [])
+
     def test_edit_add_remove_matches_audit(self):
         """An edit, an addition and a removal publish only what changed, and equal an audit byte for byte."""
         from tools import lint

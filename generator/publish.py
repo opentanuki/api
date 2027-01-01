@@ -12,6 +12,7 @@ from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass, replace
 import os
+import re
 from pathlib import Path
 
 import rfc8785
@@ -244,7 +245,13 @@ class Builder:
             if key not in self.reuse:
                 schema = self.lint.SCHEMAS[kind]
                 for path, ref, _ in self.lint.references(schema, r, schema):
-                    require(ref in self.live or ref in self.retired, f"{key}.{path}: unpublished target {ref}")
+                    # The v1 assessment records the editor's sources in the
+                    # database. A citation is not a published complexity bound.
+                    editorial = (kind in ("object", "map", "problem") and self.kinds.get(ref) == "result"
+                                 and re.fullmatch(r"(?:complexity_assessment|assessment|specialized_assessments\[\d+\])"
+                                                  r"\.based_on\[\d+\]", path))
+                    require(editorial or ref in self.live or ref in self.retired,
+                            f"{key}.{path}: unpublished target {ref}")
             doc = dict(body)
             doc["_meta"] = meta
         revise(doc, before, self.update)
