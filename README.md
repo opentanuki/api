@@ -7,13 +7,8 @@ JSON files under `https://api.opentanuki.com/v1/` for programs that look up
 objects, maps, and Lean-verified bounds or that need compiled code for a
 calculation.
 
-Open TANUKI v1 must remain a free, fully static web API on GitHub Pages.
-Clients fetch files with plain HTTP `GET` requests and execute kernels locally.
-Production must work without a persistent server, a background service,
-a paid storage provider or any request-time computation. Use standard
-GitHub Actions runners for publication. Appending records must never
-revalidate existing catalogue entries.
-
+Every file is read with a plain HTTP `GET`, so any static host can serve the API
+and any HTTP client can read it, with no query language and no server code.
 Indexes find records by name, generated fields link each record to the rest of
 Open TANUKI, and change logs let a client follow updates without downloading
 everything again. The [website](https://opentanuki.com/) and the [Python
@@ -30,9 +25,6 @@ repository](https://github.com/opentanuki/opentanuki) lists the other
 repositories and holds the Python package, and the
 [database](https://github.com/opentanuki/database) holds the records that the
 API publishes.
-
-For the required hosting model and current implementation status, see the
-[publication guide](PRODUCTION.md).
 
 ## Looking something up
 

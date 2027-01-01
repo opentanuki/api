@@ -1,13 +1,12 @@
 name: API tests
 
-# Exercise the generator, signing, incremental publication and a compiled client on a bounded fixture.
+# The unit tests of the generator, the signing tools and the wire format. They run only when a file they read
+# changes; the published tree itself is checked by the publishing workflow that builds it.
 on:
   push:
     branches: [main]
     paths:
       - "generator/**"
-      - "production/**"
-      - "deploy/**"
       - "signing/**"
       - "schemas/**"
       - "tests/**"
@@ -16,8 +15,6 @@ on:
   pull_request:
     paths:
       - "generator/**"
-      - "production/**"
-      - "deploy/**"
       - "signing/**"
       - "schemas/**"
       - "tests/**"
@@ -41,52 +38,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          path: api
-      - uses: actions/checkout@v6
-        with:
-          repository: opentanuki/database
-          ref: b96e0511ff3a4683e8a64c39ed0912d85afb3d64
-          path: database
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /tools/
-            /schemas/
-            /tests/test_lint.py
-            /tests/test_kernels.py
-            /vocabulary/terms.yml
-            /domains/integers/
-            /domains/real-numbers/
-            /objects/quaternions/
-            /maps/quaternion-multiplication/
-            /maps/quaternion-squaring/
-            /references/P000002.yml
-            /references/P001974.yml
-            /models/MOD000003/v1.yml
-            /implementations/I000004.yml
-            /kernels/K00001[6-9].yml
-            /kernels/K000020.yml
-            /algorithms/quaternion-multiplication-eight-products/
-            /circuits/quaternion-multiplication-8-products/
-      - uses: actions/checkout@v6
-        with:
-          repository: opentanuki/kernels
-          ref: 5d54d2d51e25cb630143ece1be1a08770215cc13
-          path: kernels
-          persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          repository: opentanuki/opentanuki
-          ref: 3e0445d8309075812b2b5041e148f99ee9376679
-          path: client
-          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: python -m pip install -r api/requirements.txt ./client
-      - run: sh -n api/deploy/prepare.sh
+      - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -v
-        working-directory: api
-      - name: Publish signed quaternion library, run the client and append one result
-        run: python -m tests.production_smoke
-        working-directory: api

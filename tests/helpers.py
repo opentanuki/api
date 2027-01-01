@@ -5,7 +5,7 @@ from generator.state import VERSION, Output, Prior, State
 from generator.storage import load_state, locked, stage
 
 
-def publish_files(out, contract, files, inputs, uid, now, state_path, leader_delta=None, signer=None):
+def publish_files(out, contract, files, inputs, uid, now, state_path, leader_delta=None):
     """Stage `files` as the whole snapshot. Without a matching state the publication is an audit."""
     with locked(out):
         state = State(state_path)
@@ -29,6 +29,6 @@ def publish_files(out, contract, files, inputs, uid, now, state_path, leader_del
                         remove=sorted(old.keys() - files.keys()) if full else [], full=full)
         saved = dict(meta=dict(version=VERSION, codes={"snapshot": "test"}), passed_rows={}, passed_removed=set())
         try:
-            return stage(out, contract, previous, result, inputs, uid, now, state, saved, signer=signer)
+            return stage(out, contract, previous, result, inputs, uid, now, state, saved)
         finally:
             state.close()

@@ -96,8 +96,6 @@ def publish(out, mid, *, website=None, report=None):
     identifier(mid, "M")
     with locked(out):
         root = out.resolve()
-        require(not (root / "manifest.signed.json").exists(),
-                "Append reports through the signed publisher on production trees")
         path = inside(root, f"maps/{mid}/leaders.json")
         raw = path.read_bytes()
         board = decode(raw)

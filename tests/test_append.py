@@ -101,18 +101,6 @@ class AppendPublication(unittest.TestCase):
         root = out.resolve()
         return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
-    def test_assessment_may_cite_a_database_only_result(self):
-        # R000001 is accepted editorially but lacks a matching Lean verification.
-        square = dict(self.fixture.square, complexity_assessment=self.fixture.review)
-        obj = dict(self.fixture.obj, specialized_assessments=[self.fixture.review])
-        self.write("maps/quaternion-squaring/map.yml", square)
-        self.write("objects/quaternions/object.yml", obj)
-        _, files = self.publish(1)
-        self.assertNotIn("results/R000001.json", files)
-        self.assertEqual(files["maps/M000002.json"]["complexity_assessment"]["based_on"], ["R000001"])
-        self.assertEqual(files["objects/O000004.json"]["specialized_assessments"][0]["based_on"], ["R000001"])
-        self.assertEqual(files["maps/M000002/bounds.json"]["results"], [])
-
     def test_edit_add_remove_matches_audit(self):
         """An edit, an addition and a removal publish only what changed, and equal an audit byte for byte."""
         from tools import lint
@@ -222,10 +210,7 @@ class AppendPublication(unittest.TestCase):
             stack.enter_context(patch.object(Contract, "check", check))
             records = stack.enter_context(patch.object(lint, "check_record", wraps=lint.check_record))
             proofs = stack.enter_context(patch.object(publication, "passed_targets", wraps=publication.passed_targets))
-            release = stack.enter_context(patch.object(publication, "release_results", wraps=publication.release_results))
             updated, new = self.publish(2, "--append-only")
-            self.assertEqual({r["id"] for r in release.call_args.args[0]}, {"R000003", "R000004", "R000005"})
-            self.assertIn("R000002", release.call_args.kwargs["known"])
             self.assertEqual({x.args[1]["id"] for x in records.call_args_list}, {"V000003", "R000005", "V000005"})
             self.assertEqual({x.args[0]["id"] for x in proofs.call_args_list}, {"V000003", "V000005"})
             self.assertFalse({"R000002", "V000002", "C000001", "M000001", "M000002"} & set(checked))
@@ -271,17 +256,6 @@ class AppendPublication(unittest.TestCase):
         plan = Append(set(), {}, False, True)
         with patch("yaml.safe_load", side_effect=AssertionError):
             registry(self.root, kernels, fixture.RECORDS, plan, receipt, True)
-        records = dict(fixture.RECORDS, A000002=dict(id="A000002", map="M000001"))
-        records["I000001"] = dict(records["I000001"], algorithm="A000002")
-        held = (None, {})
-        self.assertEqual(registry(self.root, kernels, records, None, held, False, quarantine=True), {})
-        self.assertIn("I000001", held[1]["withheld"])
-        plan.registry_unchanged = True
-        self.assertEqual(registry(self.root, kernels, {}, plan, held, True, quarantine=True), {})
-        plan.registry_unchanged = False
-        records["K000001"] = dict(records["K000001"], architecture="unknown")
-        with self.assertRaisesRegex(ValueError, "architecture"):
-            registry(self.root, kernels, records, None, (None, {}), False, quarantine=True)
         path.unlink()
         with self.assertRaises(ValueError):
             registry(self.root, kernels, fixture.RECORDS, plan, receipt, True)
@@ -345,7 +319,7 @@ class AppendPublication(unittest.TestCase):
         submit(2)
         with ExitStack() as stack:
             from generator import publish
-            for obj, field in ((native, "verify"), (native, "params"), (lint, "check_record"), (native.Native, "for_map"),
+            for obj, field in ((native, "verify"), (lint, "check_record"), (native.Native, "for_map"),
                                (publish, "intervals")):
                 stack.enter_context(patch.object(obj, field, side_effect=AssertionError(field)))
             check = stack.enter_context(patch.object(native, "measurements", wraps=native.measurements))

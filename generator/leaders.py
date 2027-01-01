@@ -80,35 +80,3 @@ def project(kernels, rows, previous=None):
         for row in rows:
             add(board, row, *index[row["kernel"]])
     return board
-
-
-def stability(kernels, rows):
-    """Rank every eligible backend across CPUs, separately for each comparable workload."""
-    index, groups = candidates(kernels), {}
-    for row in rows:
-        stats = row.get("stability")
-        if not stats:
-            continue
-        impl, kernel = index[row["kernel"]]
-        profile = {k: row[k] for k in ("instance", "dtype", "layout", "workload")}
-        profile.update(metric=stats["metric"], normalization=stats["normalization"])
-        profile.update({k: impl[k] for k in ("domain", "basis", "input_dimensions", "output_dimension",
-                                             "conditions")})
-        entries = groups.setdefault(digest(encode(profile)), (profile, {}))[1]
-        kid = kernel["id"]
-        e = entries.setdefault(kid, dict(algorithm=impl["algorithm"], circuit=impl["circuit"],
-                                        implementation=impl["id"], kernel=kid, backend=kernel["backend"],
-                                        fused_multiply_add=kernel.get("fused_multiply_add", False),
-                                        score=0, mean=0, undefined=0, samples=0, benchmarks=[], guarantees=[]))
-        if stats["maximum"] is None or stats["undefined"]:
-            e["undefined"] += stats["undefined"] or 1
-        else:
-            e["score"] = max(e["score"], stats["maximum"])
-        e["mean"] = (None if e["mean"] is None or stats["mean"] is None
-                     else max(e["mean"], stats["mean"]))
-        e["samples"] += stats["samples"]
-        e["benchmarks"] = sorted(set(e["benchmarks"]) | {row["benchmark"]})
-        e["guarantees"].extend(g for g in row.get("guarantees", []) if g not in e["guarantees"])
-    return {key: dict(profile=p, ranking=sorted((e for e in items.values() if not e["undefined"]),
-                                               key=lambda e: (e["score"], e["kernel"])))
-            for key, (p, items) in groups.items()}
