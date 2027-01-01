@@ -239,7 +239,13 @@ def params(live, manifest):
     fixed = {}
     for source in (live[manifest["algorithm"]], live[manifest["circuit"]], manifest):
         for name, value in source.get("parameters", {}).items():
-            require(fixed.setdefault(name, value) == value, f"Conflicting {name} on {manifest['id']}")
+            # Circuit literal wrappers are part of the public instance key.
+            # The kernel registry writes the same string without its wrapper.
+            expected = fixed.setdefault(name, value)
+            if source is manifest and isinstance(value, str) and expected == {"literal": value}:
+                continue
+            require(type(expected) is type(value) and expected == value,
+                    f"Conflicting {name} on {manifest['id']}")
     return fixed
 
 

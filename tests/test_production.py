@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from generator.common import decode, digest, encode
 from generator.incremental import check_response
 from generator.leaders import stability
-from generator.native import Native
+from generator.native import Native, params
 from generator.schemas import Contract
 from production.__main__ import enqueue, git
 from signing.publication import Signer, public_base64
@@ -26,6 +26,16 @@ else:
 
 
 class Production(unittest.TestCase):
+    def test_registry_literal_preserves_circuit_instance(self):
+        fixed = dict(d=1, g={"literal": "x"}, n=2)
+        live = {"A011534": {}, "C012432": {"parameters": fixed}}
+        m = dict(algorithm="A011534", circuit="C012432", id="I006433",
+                 parameters=dict(d=1, g="x", n=2))
+        self.assertEqual(params(live, m), fixed)
+        for field, value in (("g", "y"), ("g", {"literal": "x", "extra": 1}), ("d", True)):
+            with self.assertRaisesRegex(ValueError, "Conflicting"):
+                params(live, dict(m, parameters={**m["parameters"], field: value}))
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -1,4 +1,5 @@
 name: Rehearse v1 bootstrap
+run-name: Check initial v1 publication at ${{ github.sha }}
 
 # Explicit first-install check only. No releases, production credentials or
 # automatic audits on database, graph, kernel or ordinary API updates.
