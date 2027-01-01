@@ -94,6 +94,7 @@ def stage(temp, rehearsal):
         if jobs:
             print(f"::warning::{len(jobs)} withheld builds on {target}. Retry only after review.")
     if rehearsal:
+        github.snapshot(work, cursor)
         restored = temp / "second-workspace"
         restore(restored, sealed, signer, envelope)
         require(all(not jobs for jobs in cursor["failed"].values()), "Build rehearsal failed")

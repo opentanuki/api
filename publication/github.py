@@ -62,6 +62,8 @@ def current(dest):
     cursors = sorted(k[:-5] for k in listing if re.fullmatch(PREFIX + r"\.json", k))
     require(cursors, "Missing checkpoint cursor. Restore the release. No full fallback.")
     name = cursors[-1]
+    require(not any(k[:-5] > name for k in listing if re.fullmatch(PREFIX + r"\.live", k)),
+            "Missing deployed checkpoint cursor. Restore the release.")
     require(name + ".bin" in listing, "Restore the missing encrypted checkpoint")
     envelope = decode(download(name + ".json", dest).read_bytes())
     # Public scheduling hint only. The signing job authenticates it before use.

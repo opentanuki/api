@@ -67,7 +67,7 @@ def code_fingerprints(lint):
         canonical = digest(Path(rfc8785.__file__).read_bytes())
     common = files(generator, "common.py")
     groups = {
-        "records": [files(generator, "publish.py", "catalogue.py")],
+        "records": [files(generator, "publish.py", "catalogue.py", "additions.py")],
         "evidence": [files(generator, "catalogue.py"), files(tools, "publication.py")],
         "links": [files(generator, "catalogue.py"),
                   files(tools, "relationships.py", "assessments.py", "values.py", "expressions.py")],

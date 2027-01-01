@@ -243,6 +243,38 @@ class AppendPublication(unittest.TestCase):
             self.publish(4, "--append-only")
         self.assertEqual(load_state(self.out)[1], new)
 
+    def test_external_proof_is_never_rechecked_by_an_unrelated_verification(self):
+        from tools import lint
+        circuit = self.fixture.circuit
+        circuit["evidence"][0]["citation"]["external"] = True
+        self.write("circuits/square/circuit.yml", circuit)
+        self.publish(1)
+        self.add(2)
+        with patch.object(lint, "check_record", wraps=lint.check_record) as records:
+            _, updated = self.publish(2, "--append-only")
+            self.assertEqual(sorted(c.args[1]["id"] for c in records.call_args_list), ["R000002", "V000002"])
+        self.assertEqual(self.publish(3, "--full")[1], updated)
+        v = json.loads((self.db / "verifications/V000002.yml").read_text())
+        self.write("verifications/V000003.yml", dict(v, id="V000003", target={"circuit": "C000001"}))
+        with patch.object(lint, "check_record", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "contradicts an external proof"):
+                self.publish(4, "--append-only")
+        self.assertEqual(load_state(self.out)[1], updated)
+
+    def test_existing_entry_edit_or_deletion_fails_before_validation(self):
+        from tools import lint
+        self.add(2)
+        self.publish(1)
+        path = self.db / "results/R000002.yml"
+        path.write_text(path.read_text() + " ")
+        with patch.object(lint, "validate", side_effect=AssertionError), \
+                patch.object(lint, "check_record", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "Existing entries"):
+                self.publish(2, "--append-only")
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "Existing entries"):
+                self.publish(3, "--append-only")
+
     def test_shared_checkpoint_and_retry_after_publication_failure(self):
         from tools import incremental, lint
         self.add(2)

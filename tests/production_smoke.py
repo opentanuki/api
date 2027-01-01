@@ -20,6 +20,7 @@ from opentanuki import _keys
 
 from generator.common import decode, encode, require
 from publication.build import checkout
+from publication.github import snapshot, STATE
 from publication.queue import git, worker, plan
 from publication.publisher import REPOS, publish, identity
 from publication.state import pages, seal
@@ -150,6 +151,9 @@ def rehearsal(root, tmp, full=False):
         dest = tmp / "releases/opentanuki/api/releases/download" / selected["tag"]
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(work / "assets", dest)
+        archives = dest.parent / STATE
+        archives.mkdir(exist_ok=True)
+        shutil.move(snapshot(work, cursor), archives)
         public = tmp / f"site-{run}"
         pages(work, public)
         sealed = tmp / f"state-{run}.bin"

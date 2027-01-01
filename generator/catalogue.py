@@ -159,7 +159,11 @@ def normalized(value):
 def load_catalogue(db, lint, *, cache=None, full=False, append_only=False):
     from tools.incremental import default_cache, validate
     cache = (cache or default_cache(db)).resolve()
-    batch = validate(db, cache, full=full, append_only=append_only)
+    if append_only:
+        from .additions import validate_additions
+        batch = validate_additions(db, cache, lint)
+    else:
+        batch = validate(db, cache, full=full)
     require(not batch.errors, "\n".join(batch.errors[:30]))
     print(f"Validated {len(batch.added)} records, reused {len(batch.records) - len(batch.added)}, "
           f"{len(batch.warnings)} warnings", flush=True)

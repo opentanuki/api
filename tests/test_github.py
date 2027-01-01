@@ -64,6 +64,11 @@ class Releases(unittest.TestCase):
         with patch.object(github, "assets", return_value={self.name+".json": {}}):
             with self.assertRaisesRegex(ValueError, "missing encrypted"):
                 github.current(self.work)
+        newer = github.prefix(dict(self.cursor, generation=3))
+        with patch.object(github, "assets", return_value={
+                self.name+".json": {}, self.name+".bin": {}, newer+".live": {}}):
+            with self.assertRaisesRegex(ValueError, "Missing deployed"):
+                github.current(self.work)
         with patch.object(github, "gh", return_value=github.STATE):
             with self.assertRaisesRegex(ValueError, "Already initialized"):
                 github.probe(self.work, "bootstrap", 1)
