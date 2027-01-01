@@ -75,13 +75,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: opentanuki/opentanuki
-          ref: 3e0445d8309075812b2b5041e148f99ee9376679
+          ref: 2c822eaadaba2e75fd9b54b2a5ccca8f9bd7ab42
           path: client
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: python -m pip install -r api/requirements.txt ./client
+      - run: sh -n api/publication/activate.sh
       - run: python -m unittest discover -v
         working-directory: api
       - name: Publish signed quaternion library, run the client and append one result

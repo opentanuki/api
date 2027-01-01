@@ -8,35 +8,8 @@ contributors who want to preview a change in a local copy. The files meet the
 contract of [SPECIFICATION.md](SPECIFICATION.md), which this page does not
 restate.
 
-Publication is continuous and incremental, so every accepted change can reach
-clients within minutes while a publication recomputes only what that change
-affects. There are no tags or scheduled releases: a kernel build, a new
-measurement, and a mathematical contribution each update the API on their own.
-Every output is derived from pinned commits and trusted inputs, so any
-publication can be repeated and checked.
-
-The page has ten parts:
-
-1. **Building and previewing locally.** One command builds the tree that a host
-   serves, and a small server previews it.
-2. **Sources and trusted inputs.** Every publication is derived from pinned
-   commits and three trusted files.
-3. **Incremental publication.** Fingerprints and a private state let a
-   publication touch only what changed.
-4. **Which records are published.** The builder selects the claims checked in
-   Lean and the records that make no claim.
-5. **Native libraries and measurements.** Signed libraries and bound
-   measurements enter through the inventory.
-6. **Leaderboards.** The winners of one map can be updated without a publication
-   of Open TANUKI.
-7. **Retirements and revisions.** The comparison with the previous publication
-   decides both.
-8. **Signing.** Keys with roles sign the descriptors, the manifest, and the
-   leaderboards, and they never reach the builder.
-9. **Checking and deploying.** A publication is checked and then deployed so
-   that no client sees parts of two.
-10. **Changing the generator.** The wire format stays fixed while the database
-    and the generator change.
+For the free GitHub Pages deployment, one-time signing key setup and
+incremental GitHub Releases workflow, see [PRODUCTION.md](PRODUCTION.md).
 
 ## Building and previewing locally
 
@@ -235,15 +208,15 @@ a library stays discoverable.
 
 ### Libraries
 
-The kernels repository builds, tests, and uploads libraries separately from the
-API. Implementations and instruction sets are grouped by map and target platform
+Temporary Actions workers build and test libraries separately from the
+signing job. Implementations and instruction sets are grouped by map and target platform
 where practical, the exports are extracted from the tested build itself, and the
 native interface and the scalar fallback are tested on the target, including the
 tails of vector loops. Only tested libraries are published, and a library stays
 the same when Open TANUKI changes without a change to its code or its build.
 
 Each library is uploaded under an immutable name to the release assets of the
-kernels repository, and each digest has one signed descriptor. The uploaded
+API repository, and each digest has one signed descriptor. The uploaded
 bytes are verified after the upload, and the descriptor follows the [download
 contract](SPECIFICATION.md#downloading-and-verifying-libraries), naming the
 target platform, the runtime dependencies, the ABI, the source commit, and the
@@ -290,14 +263,10 @@ map changes it.
 
 ## Leaderboards
 
-The leaderboard of a map can change without a publication of Open TANUKI, so a
-new measurement or a new pick of the website reaches clients without rebuilding
-anything else.
-
-The ordinary build computes every leaderboard from the inventory, and one
-command updates the leaderboard of one map in either of two ways. Both run
-against the trusted build tree before deployment, with `--output` for a tree
-other than `public/v1`:
+The signed Pages workflow updates the affected leaderboards from the
+inventory in the same publication as the descriptors. The following
+standalone commands are for unsigned local previews only. Use `--output`
+to select a tree other than `public/v1`.
 
 ```sh
 # Copy the website's current picks for one map.
@@ -333,9 +302,8 @@ ordinary build.
 The publisher lock and an all-or-nothing write keep an update safe. A failed
 batch leaves the published file alone, a batch that wins nothing does not
 rewrite it, and a changed file is noted in a journal beside the symlink, so the
-spare tree catches up at the next publication. A refresh of one map deploys only
-its changed `leaders.json` and the signed copy, and like the validation
-checkpoint, the current leaderboard is trusted build state.
+spare tree catches up at the next publication. A refresh writes the changed
+`leaders.json` in the local preview.
 
 The inventory remains the durable record of every measurement, and a compatible
 publication keeps every quick update. Complete reports stay in the inventory for
@@ -382,7 +350,7 @@ snapshots, and change logs are left out of their own change lists.
 
 Three kinds of file are signed, the artifact descriptors, the manifest, and the
 leaderboards, each by a key whose role allows it, and no private key ever
-reaches the builder of Open TANUKI.
+reaches a native compiler job.
 
 A key is made with the tool in `signing/`, which creates an Ed25519 key with a
 permanent identifier and the roles it may sign, `manifest`, `leaderboards`, and
@@ -398,11 +366,9 @@ its owner alone and encrypted when a passphrase variable is named. The tool
 prints the public key twice: as an entry for the trusted keys of the Python
 client in `opentanuki/_keys.py` and as an entry for the `keys` of `trust.json`.
 
-The publishing key exists only as a secret of the GitHub Actions workflow that
-signs publications, and a standby key exists only on the maintainer's own
-computer. Both public keys ship in the client, so the standby key can replace a
-lost or compromised publishing key at once, without waiting for a new client
-release to reach users.
+The Pages workflow uses one publishing key. Keep an independent backup
+outside Git. See [PRODUCTION.md](PRODUCTION.md) for the Actions setup.
+The examples in this section illustrate the separate signing tools.
 
 A file is signed by signing its exact bytes into an envelope, and an envelope is
 checked against the trust policy and a role:
@@ -416,8 +382,7 @@ python -m signing.keys verify --trust trust.json --role manifest manifest.signed
 The option `--add` adds a second signature to an existing envelope of the same
 bytes, which is how both keys sign during a rotation. After every publication
 the workflow signs `manifest.json` into `manifest.signed.json` and every changed
-`leaders.json` into `leaders.signed.json`, while the kernels build signs each
-descriptor. The manifest and each leaderboard carry an increasing `sequence` and
+`leaders.json` into `leaders.signed.json`, and signs each new descriptor. The manifest and each leaderboard carry an increasing `sequence` and
 an `expires` time, so the manifest is signed again before it expires even when
 nothing has changed.
 
@@ -430,31 +395,12 @@ tested before a trusted key is removed.
 
 ## Checking and deploying
 
-A publication is deployed only after its checks pass, and the deployment never
-lets a client see parts of two publications.
-
-A publication is checked in every link and digest of the new tree and in the
-paths that clients follow. The checks cover references, retired identifiers,
-census digests, the contents of the snapshot, signatures, and the joins of
-measurements, and they exercise the quaternion lookups from an object to a bound
-and from a map to a supported kernel. They also test unavailable CPU features, a
-wrong ABI, missing or undefined errors, unmet tolerances, stale indexes,
-corrupted downloads, and the reuse of a cached library offline. Finally, they
-confirm that a measurement-only update changes the selection without a new
-library and that a metadata-only update reuses the native inventory.
-
-A publication is deployed as one complete static tree. The contents of the
-resolved output directory are copied to `/v1/` on the host, whose headers are
-configured as the specification requires. The snapshot, its digest, the change
-log, and the manifest all come from the same inputs. The tree is deployed
-together, or with the manifest last on hosts that support ordered writes, and a
-failed check leaves the previous publication current. The build itself never
-deploys files or publishes a library.
-
-Change logs are kept for 90 days and each snapshot for one day after it is
-replaced, while libraries live outside the deployment, among the release assets
-of the kernels repository. An expired snapshot neither retires a kernel nor
-invalidates a cached library.
+The [Pages workflow](.github/workflows/pages.yml) checks additions and publishes
+one complete static artifact. A failed check leaves the previous deployment
+available. Signed descriptors refer to immutable GitHub Release assets.
+A client encountering a stale mixture of files must retry against the current
+manifest. See [PRODUCTION.md](PRODUCTION.md) for the exact update procedure,
+recovery checkpoints, asset retention and limits.
 
 ## Changing the generator
 

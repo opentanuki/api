@@ -1,13 +1,12 @@
 """GitHub Releases transport for immutable native batches and a rolling v1 checkpoint."""
 from base64 import b64decode
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import file_digest
 import os
-from pathlib import Path
 import re
 import subprocess
 
-from generator.common import decode, encode, pinned, require
+from generator.common import decode, encode, inside, pinned, require
 from .publisher import REPOS
 
 REPO = "opentanuki/api"
@@ -100,8 +99,24 @@ def probe(dest, mode, limit):
     return dict(active=bool(active), recover=not deployed, heads=refs, name=name, mode=mode, limit=limit)
 
 
+def snapshot(work, cursor):
+    root = work / "web/v1"
+    manifest = decode((root / "manifest.json").read_bytes())
+    name = "snapshot-" + cursor["update"] + ".json.gz"
+    details = manifest["snapshot"]
+    require(details["archive_url"] == f"https://github.com/{REPO}/releases/download/{STATE}/{name}",
+            "Invalid snapshot location")
+    source = inside(root, details["url"])
+    with source.open("rb") as stream:
+        require(file_digest(stream, "sha256").hexdigest() == details["sha256"], "Snapshot changed")
+    dest = work / name
+    os.link(source, dest)
+    return dest
+
+
 def commit(work, tag, cursor, envelope, sealed, first):
     """Upload and verify binaries first. Publish the signed cursor last as the commit point."""
+    archive = snapshot(work, cursor)
     files = sorted((work / "assets").iterdir())
     if files:
         require(len(files) <= 1000 and re.fullmatch(r"v1-native-[0-9a-f]{32}", tag), "Bad release batch")
@@ -111,8 +126,14 @@ def commit(work, tag, cursor, envelope, sealed, first):
     sealed.rename(binary)
     receipt.write_bytes(encode(envelope))
     if first:
-        create(STATE, "Open TANUKI v1 encrypted publication state", binary, receipt)
+        create(STATE, "Open TANUKI v1 encrypted publication state", archive, binary, receipt)
     else:
+        existing = assets(STATE)
+        if archive.name in existing:
+            verify([archive], existing)
+        else:
+            release(STATE, "upload", archive)
+            verify([archive], assets(STATE))
         for file in (binary, receipt):
             release(STATE, "upload", file)
             verify([file], assets(STATE))
@@ -130,6 +151,13 @@ def acknowledge(dest, name):
         live.write_text(name)
         release(STATE, "upload", live)
         verify([live], assets(STATE))
+    # A snapshot stays available for at least one day after replacement.
+    archives = sorted((item["created_at"], item["id"]) for path, item in listing.items()
+                      if re.fullmatch(r"snapshot-[0-9a-f]{32}\.json\.gz", path))
+    cutoff = datetime.now(timezone.utc) - timedelta(days=1)
+    for (_, asset_id), (replaced, _) in zip(archives, archives[1:]):
+        if datetime.fromisoformat(replaced) < cutoff:
+            gh("api", "-X", "DELETE", f"repos/{REPO}/releases/assets/{asset_id}")
     for path, item in listing.items():
         if re.fullmatch(PREFIX + r"\.(?:bin|json|live)", path) and path.split(".")[0] < ready[-2:][0]:
             gh("api", "-X", "DELETE", f"repos/{REPO}/releases/assets/{item['id']}")

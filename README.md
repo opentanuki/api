@@ -26,13 +26,22 @@ repositories and holds the Python package, and the
 [database](https://github.com/opentanuki/database) holds the records that the
 API publishes.
 
+## Static production API
+
+The API must remain free and fully static on GitHub Pages. Temporary GitHub
+Actions runners validate only additions and publish signed native libraries
+to GitHub Releases. Zero existing catalogue records are revalidated on append.
+See [activation and recovery](PRODUCTION.md) for the one-time setup.
+Before the custom domain is attached, the Pages base URL is
+`https://opentanuki.github.io/api/v1/`.
+
 ## Looking something up
 
 Quaternion multiplication over the real numbers has tensor rank 8, and a client
 finds this value and its proof by following identifiers from file to file:
 
 ```sh
-API=https://api.opentanuki.com/v1
+API=https://opentanuki.github.io/api/v1
 curl -s $API/index/objects.json | jq '.slugs.quaternions'                  # "O000004"
 curl -s $API/objects/O000004.json | jq '._meta.operations.multiplication'  # The map M000001
 curl -s $API/maps/M000001.json | jq '[._meta.results[].id]'                # Includes R000003

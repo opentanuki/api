@@ -102,24 +102,28 @@ def exercise(tmp, trust, site):
     _keys.KEYS = trust["keys"]
     def server(root):
         return ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=root))
-    with server(site) as srv, server(tmp / "releases") as releases:
+    pages_origin = tmp / "pages-origin"
+    pages_origin.mkdir(exist_ok=True)
+    (pages_origin / "api").symlink_to(site, target_is_directory=True)
+    with server(pages_origin) as srv, server(tmp / "releases") as releases:
         Thread(target=releases.serve_forever, daemon=True).start()
         class Client(ot.Client):
             def _connect(self, scheme, host, port):
-                require(scheme == "https" and host in ("api.opentanuki.com", "github.com"), "Unexpected request")
+                require(scheme == "https" and host in ("opentanuki.github.io", "github.com"), "Unexpected request")
                 if host == "github.com":
                     return HTTPConnection(*releases.server_address)
                 return HTTPConnection(*srv.server_address)
 
         Thread(target=srv.serve_forever, daemon=True).start()
         try:
-            client = Client(cache_dir=tmp / "cache", state_dir=tmp / "state")
+            client = Client("https://opentanuki.github.io/api/v1", cache_dir=tmp / "cache", state_dir=tmp / "state")
             for dtype in (np.float64, np.float32):
                 f = ot.algorithm.get(map=MAP, client=client, dtype=dtype)
                 _, i, j, k = np.eye(4, dtype=dtype)
                 np.testing.assert_array_equal(f(i, j), k)
                 np.testing.assert_array_equal(f(j, i), -k)
         finally:
+            (pages_origin / "api").unlink()
             srv.shutdown()
             releases.shutdown()
 

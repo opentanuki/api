@@ -134,7 +134,8 @@ which names the same library across every update of Open TANUKI.
 ## Fetching files
 
 Every file has a fixed, case-sensitive path relative to the base URL
-`https://api.opentanuki.com/v1/`, and every file except the snapshots and the
+`https://api.opentanuki.com/v1/` or the GitHub Pages project URL
+`https://opentanuki.github.io/api/v1/`. Every file except the snapshots and the
 files of census families is UTF-8 JSON.
 
 A client checks the HTTP status before decoding a response and treats a failed
@@ -184,18 +185,10 @@ reading or from a single collection index to resolve a name.
 
 ### HTTP behaviour
 
-Mutable files are revalidated on every read, so that a cache never serves
-outdated records. Hosts send `Cache-Control: no-cache` and an ETag with these
-files, and a client sends the cached ETag in `If-None-Match` and reuses its
-cached body when the host answers with status 304. On a host without validators,
-comparing the update identifier of the manifest serves the same purpose, since
-every publication has a new one.
-
-Browsers can read the API, because public hosts allow cross-origin requests
-without credentials. They answer `GET` and `HEAD` with
-`Access-Control-Allow-Origin: *`, expose the ETag, and allow `If-None-Match` in
-preflight requests, so that the website and notebooks cache files in the same
-way as any other client.
+Use conditional requests where the host exposes validators. GitHub Pages
+controls cache lifetimes and cross-origin headers. Read the current manifest
+again on a missing or inconsistent file and retry after cache expiry. Never
+combine a candidate index with a leaderboard for a different selection ID.
 
 ### Schemas
 
@@ -293,8 +286,10 @@ with `update` and `files`, keyed by relative path, and its files include every
 record and retired record, the lookup tables, the map files other than
 leaderboards, and the referenced artifact records. Census files, leaderboards,
 native libraries, change logs, and the manifest are fetched separately. Each
-snapshot remains available for one day after it is replaced, so a client whose
-snapshot has expired reads the manifest again.
+snapshot remains available for one day after it is replaced. If the relative
+path has expired on Pages, a signed manifest can also give a
+`snapshot.archive_url` on the API repository's GitHub Releases. Verify the
+same size and digest. Otherwise read the current manifest again.
 
 ### Retired records
 
@@ -840,7 +835,7 @@ whose payload is the descriptor, which gives `sha256`, `size_bytes`, an HTTPS
 requirements, `abi_version`, `source_revision`, and `exports`. Each export
 identifies the map, algorithm, circuit, implementation, kernel, dtype, layout,
 required CPU features, and callable symbol, so one library can bundle several
-backends for one map. Its URL can point to a release asset of the kernels
+backends for one map. Its URL can point to a release asset of the API or kernels
 repository, which does not change with updates of Open TANUKI.
 
 A signature counts only if it was made by a key that the client ships, that has
@@ -856,8 +851,8 @@ descriptor is verified, a client matches the requested digest, platform, and
 export against it.
 
 A library is downloaded over HTTPS from approved hosts only and checked twice,
-before and after loading. The approved hosts are `api.opentanuki.com` and, for
-libraries, the hosts of GitHub release assets, and a client follows redirects
+before and after loading. The approved metadata origins are the two exact v1 base URLs above.
+Libraries may use the hosts of GitHub release assets, and a client follows redirects
 only for libraries and only to those hosts. It checks the size and SHA-256
 digest before loading and installs the library atomically in a private cache
 keyed by digest. Before the first call, it checks the ABI version of the loaded

@@ -267,7 +267,9 @@ def stage(output, contract, previous, result, inputs, update, now, state, saved,
             updates.append(uid)
             stamps[uid] = stamp
             tree[path] = LIVE
-            if now - replaced <= timedelta(days=1):
+            # On Pages only the current and immediately preceding snapshots
+            # travel with the site. Older signed snapshots have a Release URL.
+            if now - replaced <= timedelta(days=1) and (not signer or uid == previous["update"]):
                 snap = f"snapshots/{uid}/catalogue.json.gz"
                 if (output / snap).is_file():
                     tree[snap] = LIVE
@@ -347,6 +349,9 @@ def stage(output, contract, previous, result, inputs, update, now, state, saved,
                         statistics=result.stats, snapshot=dict(url=snapshot, size_bytes=size, sha256=sha))
         if signer:
             manifest.update(attrs_signed)
+            manifest["snapshot"]["archive_url"] = (
+                "https://github.com/opentanuki/api/releases/download/v1-publication-state/"
+                f"snapshot-{update}.json.gz")
         manifest_raw = encode(contract.check("manifest", manifest))
         _put(root, "manifest.json", manifest_raw, live_root, made)
         delta |= {snapshot, "manifest.json"}
