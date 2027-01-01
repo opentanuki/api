@@ -66,6 +66,8 @@ class Native:
         self.unbound = set()
         self.assets = {}
         self.restored = set()
+        self.candidates = {}
+        self.append_only = False
 
     def checkpoint(self, plan, receipt, previous, inputs, old, append_only):
         """Only a trusted, prefix-preserving inventory can reuse signed exports and reports."""
@@ -84,6 +86,7 @@ class Native:
         require(reusable or not append_only, "Native inputs changed outside the append batch")
         if reusable:
             self.prior = old
+            self.append_only = append_only
             self.unbound.update(saved["unbound"])
             for k in ("artifacts", "reports"):
                 self.inventory[k] = self.inventory.get(k, [])[before.get(k, 0):]
@@ -96,6 +99,8 @@ class Native:
         self.restored.add(mid)
         self.rows[mid].extend(self.prior.get(base + "performance.json")["measurements"])
         for impl in self.prior.get(base + "kernels.json")["implementations"]:
+            if self.append_only:
+                self.candidates[impl["id"]] = impl
             for kernel in impl["kernels"]:
                 kid, items = kernel["id"], kernel["artifacts"]
                 self.by_kernel[kid].extend(items)
@@ -104,6 +109,11 @@ class Native:
                     sha = a["sha256"]
                     published.setdefault(sha, a)
                     available.update((kid, sha, t, f) for t in a["data_types"] for f in a["layouts"])
+
+    def instance_for(self, live, m):
+        if m["id"] in self.candidates:
+            return self.candidates[m["id"]]["instance"]
+        return instance(m["map"], specialization(live[m["map"]], params(live, m)))
 
     def attach(self, live, emit, contract):
         published = {}
@@ -168,7 +178,7 @@ class Native:
                 for row in release_rows(d, report, path):
                     m = self.manifests[live[row["kernel"]]["implementation"]]
                     measurements(row)
-                    row["instance"] = instance(m["map"], specialization(live[m["map"]], params(live, m)))
+                    row["instance"] = self.instance_for(live, m)
                     self.rows[m["map"]].append(row)
                     self.delta[m["map"]].append(row)
         for report in self.inventory.get("reports", []):
@@ -197,7 +207,7 @@ class Native:
                             and guarantee["scope"] == {"kernel": kid, "artifact": sha, "dtype": row["dtype"]}
                             and guarantee in self.inventory.get("reviewed_guarantees", []),
                             "Unreviewed guarantee")
-                row["instance"] = instance(m["map"], specialization(live[m["map"]], params(live, m)))
+                row["instance"] = self.instance_for(live, m)
                 self.rows[m["map"]].append(row)
                 self.delta[m["map"]].append(row)
 
@@ -205,6 +215,15 @@ class Native:
         candidates = []
         for key in mapping["_meta"]["implementations"]:
             if key not in self.manifests:
+                continue
+            if key in self.candidates:
+                # Only the linked circuit revision or appended binaries can
+                # change on an existing candidate in an append-only batch.
+                old = self.candidates[key]
+                revision = live[old["circuit"]]["_meta"]["revision"]
+                kernels = [dict(k, artifacts=sorted(self.by_kernel[k["id"]], key=lambda x: x["sha256"]))
+                           for k in old["kernels"]]
+                candidates.append(dict(old, circuit_revision=revision, kernels=kernels))
                 continue
             m = self.manifests[key]
             c, a = live[m["circuit"]], live[m["algorithm"]]

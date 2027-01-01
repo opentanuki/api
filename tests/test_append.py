@@ -222,7 +222,10 @@ class AppendPublication(unittest.TestCase):
             stack.enter_context(patch.object(Contract, "check", check))
             records = stack.enter_context(patch.object(lint, "check_record", wraps=lint.check_record))
             proofs = stack.enter_context(patch.object(publication, "passed_targets", wraps=publication.passed_targets))
+            release = stack.enter_context(patch.object(publication, "release_results", wraps=publication.release_results))
             updated, new = self.publish(2, "--append-only")
+            self.assertEqual({r["id"] for r in release.call_args.args[0]}, {"R000003", "R000004", "R000005"})
+            self.assertIn("R000002", release.call_args.kwargs["known"])
             self.assertEqual({x.args[1]["id"] for x in records.call_args_list}, {"V000003", "R000005", "V000005"})
             self.assertEqual({x.args[0]["id"] for x in proofs.call_args_list}, {"V000003", "V000005"})
             self.assertFalse({"R000002", "V000002", "C000001", "M000001", "M000002"} & set(checked))
@@ -342,7 +345,7 @@ class AppendPublication(unittest.TestCase):
         submit(2)
         with ExitStack() as stack:
             from generator import publish
-            for obj, field in ((native, "verify"), (lint, "check_record"), (native.Native, "for_map"),
+            for obj, field in ((native, "verify"), (native, "params"), (lint, "check_record"), (native.Native, "for_map"),
                                (publish, "intervals")):
                 stack.enter_context(patch.object(obj, field, side_effect=AssertionError(field)))
             check = stack.enter_context(patch.object(native, "measurements", wraps=native.measurements))

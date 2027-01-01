@@ -18,7 +18,7 @@ from pathlib import Path
 import rfc8785
 
 from .bounds import IMPLIES, PREDICATE_SEMANTICS, domain_facts, instance, intervals, specialization
-from .catalogue import DERIVED, evidence_filter, navigation, program, program_file
+from .catalogue import DERIVED, evidence_filter, navigation, program, program_file, result_delta
 from .common import digest, encode, inside, require
 from .incremental import check_response
 from .leaders import project
@@ -294,7 +294,7 @@ class Builder:
     def run(self):
         plan, prior, lint, kinds = self.plan, self.prior, self.lint, self.kinds
         self.skip_links = self.links_unchanged()
-        self.reuse = set()
+        self.reuse, hidden = result_delta(self.records, kinds, plan, self.rows)
         reuse_proofs = (plan.append_only and plan.proofs and plan.same("evidence")
                         and not any(kinds[k] == "reference" for k in plan.added))
         if self.skip_links or reuse_proofs:
@@ -303,7 +303,7 @@ class Builder:
                 if kind in ("object", "theorem") and key not in plan.added and row and row.locator and not row.retired:
                     self.reuse.add(key)
         self.live, self.retired = evidence_filter(self.records, kinds, self.publication, plan.passed,
-                                                  self.proofs, self.reuse)
+                                                  self.proofs, self.reuse, hidden=hidden)
         newly = self.retire_unselected()
         require(not (newly and plan.append_only),
                 f"Retiring published records needs a publication without --append-only: {newly[:10]}")

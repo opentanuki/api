@@ -64,7 +64,9 @@ sudo journalctl -u opentanuki-api.service -n 40
   identities without loading the catalogue.
 * Publish new catalogue records first using `--append-only`. Reuse the two
   SQLite checkpoints, published outputs and the spare tree. Existing records
-  do not go through validation again. Changed navigation, bounds and indexes
+  do not go through validation again. Published proof decisions carry over.
+  A new verification can make its target and previously withheld dependents
+  eligible without reopening other claims. Changed navigation, bounds and indexes
   get their own incremental checks. Publication still computes aggregate
   indexes and writes a new snapshot from reusable compressed segments.
 * Discover new implementation manifests by Git diff. New arrivals go ahead

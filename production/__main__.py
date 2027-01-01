@@ -128,7 +128,7 @@ def run(args, folder, out):
                     files=[(p.stat().st_ino, p.stat().st_size, p.stat().st_mtime_ns)
                            if p.exists() else None for p in files])
 
-    if (args.action == "update" and not args.retry_failed and not queue["pending"]
+    if (args.action == "update" and not args.retry_failed and (not args.limit or not queue["pending"])
             and cursor.exists() and cursor.read_bytes() == encode(inputs())
             and not signer.due(current, datetime.now(timezone.utc))):
         print("Already current", current["update"])

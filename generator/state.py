@@ -78,6 +78,9 @@ def code_fingerprints(lint):
                    files(tools, "checks.py", "expressions.py", "values.py")],
         "native": [files(generator, "native.py", "checks.py", "bounds.py", "publish.py"), canonical],
         "leaders": [files(generator, "leaders.py")],
+        "schemas": [files(generator, "schemas.py"),
+                    files(generator.parent / "schemas", *(p.name for p in sorted(
+                        (generator.parent / "schemas").glob("*.schema.json"))))],
         "snapshot": [files(generator, "storage.py"), zlib.ZLIB_RUNTIME_VERSION],
     }
     return {name: fingerprint(VERSION, common, *parts) for name, parts in groups.items()}

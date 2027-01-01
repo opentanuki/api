@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
@@ -123,6 +123,23 @@ class Production(unittest.TestCase):
             queue["pending"].clear()
             with patch("yaml.safe_load", side_effect=AssertionError):
                 enqueue(repo, queue, head)
+
+    def test_append_library_reuses_candidate(self):
+        old = dict(implementation(1), circuit_revision=1)
+        iid, kid = old["id"], old["kernels"][0]["id"]
+        n = Native(manifests={iid: {"id": iid}})
+        n.append_only = True
+        n.prior = Mock()
+        n.prior.get.side_effect = [dict(measurements=[]), dict(implementations=[old])]
+        live = {kid: {"_meta": {}}, old["circuit"]: {"_meta": {"revision": 2}}}
+        n.restore("M000001", live, {}, set())
+        n.by_kernel[kid].append(dict(old["kernels"][0]["artifacts"][0], sha256="f"*64))
+        mapping = {"id": "M000001", "_meta": {"implementations": [iid]}}
+        with patch("generator.native.params", side_effect=AssertionError):
+            rows, _ = n.for_map(mapping, live)
+        self.assertEqual(rows[0]["circuit_revision"], 2)
+        self.assertEqual(len(rows[0]["kernels"][0]["artifacts"]), 2)
+        self.assertEqual(len(old["kernels"][0]["artifacts"]), 1)
 
     def test_existing_bounds_are_not_revalidated(self):
         old = dict(results=[dict(id="R000001")], intervals=[dict(domain="D000001")],
