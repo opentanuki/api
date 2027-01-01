@@ -224,7 +224,7 @@ def _walk(root):
             yield (Path(folder) / name).relative_to(root).as_posix()
 
 
-def stage(output, contract, previous, result, inputs, update, now, state, saved):
+def stage(output, contract, previous, result, inputs, update, now, state, saved, *, signer=None):
     """Publish one update and return its manifest.
 
     `result` comes from publish.build. `saved` holds the state values to store
@@ -237,6 +237,9 @@ def stage(output, contract, previous, result, inputs, update, now, state, saved)
     prior = {} if full else state.outputs()
     attrs = dict(update=update, previous_update=previous.get("update"), generated_at=now.isoformat())
 
+    require(signer or "sequence" not in previous, "Refusing to replace a signed publication without a key")
+    if signer:
+        attrs_signed = signer.boards(result, previous, prior, live_root, now)
     # Every path of the new tree, with LIVE for unchanged files.
     tree = {}
     for path, info in result.outputs.items():
@@ -342,9 +345,15 @@ def stage(output, contract, previous, result, inputs, update, now, state, saved)
                                              old_segments, saved["meta"]["codes"]["snapshot"])
         manifest = dict(**inputs, **attrs, api_version=VERSION, publication_policy="lean-verified",
                         statistics=result.stats, snapshot=dict(url=snapshot, size_bytes=size, sha256=sha))
+        if signer:
+            manifest.update(attrs_signed)
         manifest_raw = encode(contract.check("manifest", manifest))
         _put(root, "manifest.json", manifest_raw, live_root, made)
         delta |= {snapshot, "manifest.json"}
+        if signer:
+            signed = encode(signer.envelope(manifest_raw))
+            _put(root, "manifest.signed.json", signed, live_root, made)
+            delta.add("manifest.signed.json")
         root.chmod(0o755)
         link.symlink_to(root.name, target_is_directory=True)
         os.replace(link, output)
@@ -359,6 +368,8 @@ def stage(output, contract, previous, result, inputs, update, now, state, saved)
     extra = {p: Output("extra", "", 0) for p in tree if p.startswith(("changes", "snapshots/"))}
     extra[snapshot] = Output("extra", sha, size)
     extra["manifest.json"] = Output("extra", digest(manifest_raw), len(manifest_raw))
+    if signer:
+        extra["manifest.signed.json"] = Output("extra", digest(signed), len(signed))
     state.begin()
     if full:
         state.reset()
@@ -367,7 +378,7 @@ def stage(output, contract, previous, result, inputs, update, now, state, saved)
                  if full or p in result.table_writes or p not in prior})
     rows.update({p: o for p, o in result.leaders.items() if full or prior.get(p) != o})
     rows.update({p: o for p, o in extra.items() if full or prior.get(p) != o})
-    state.put_outputs(rows, () if full else set(prior) - tree.keys() - {"manifest.json", snapshot})
+    state.put_outputs(rows, () if full else set(prior) - tree.keys() - extra.keys())
     state.put_records(result.rows, () if full else result.removed_rows)
     state.put_passed(saved["passed_rows"], () if full else saved["passed_removed"])
     state.put_segments(seg_rows)

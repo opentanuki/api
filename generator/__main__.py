@@ -39,12 +39,14 @@ def main():
     for name in ("inventory", "trust", "attestations"):
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--output", type=Path, default=root / "public/v1")
+    parser.add_argument("--signing-key", type=Path)
+    parser.add_argument("--key-id")
     parser.add_argument("--cache", type=Path, help="Private database checkpoint shared with tools.lint")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--full", action="store_true", help="Audit all inputs and regenerate every response")
     mode.add_argument("--append-only", action="store_true", help="Require compatible prior validation and publication")
     args = parser.parse_args()
-    out = args.output.absolute()
+    out = args.output.parent.resolve() / args.output.name
     db = args.database.resolve()
     sys.path.insert(0, str(db))
     with locked(out):
@@ -68,11 +70,19 @@ def main():
                       signing_keys=sorted(set(trust["keys"]) - set(trust["revocations"]["keys"])),
                       revocations=trust["revocations"], trust_revision=digest(encode(trust)),
                       attestations_revision=digest(encode(proofs)))
+        signer = None
+        if args.signing_key or args.key_id:
+            from signing.publication import Signer
+            require(args.signing_key and not args.signing_key.resolve().is_relative_to(out.resolve()),
+                    "Keep the signing key outside the served tree")
+            signer = Signer(args.key_id, args.signing_key, trust)
         if previous:
+            require(signer or "sequence" not in previous, "Missing production signing key")
             for field in ("keys", "artifacts"):
                 require(set(previous["revocations"][field]) <= set(inputs["revocations"][field]),
                         "Cannot undo a revocation")
-            if not args.full and all(previous.get(k) == v for k, v in inputs.items()):
+            if (not args.full and all(previous.get(k) == v for k, v in inputs.items())
+                    and not (signer and signer.due(previous, datetime.now(timezone.utc)))):
                 print("Already current:", previous["update"])
                 return
             require(not previous["kernels_revision"] or args.kernels, "Missing prior kernel registry")
@@ -85,6 +95,9 @@ def main():
                                       args.append_only)
         state, data = receipt
         try:
+            if signer and args.append_only:
+                require(plan.policy_same and plan.saved_codes == codes,
+                        "Publication rules changed. Review the change before an explicit audit.")
             records = batch.records
             kinds = {k: s[0] for k, s in batch.sources.items()}
             paths = {k: s[1] for k, s in batch.sources.items()}
@@ -103,7 +116,8 @@ def main():
             if args.kernels and not (incremental and incremental.native):
                 source = {} if incremental and incremental.registry_unchanged else {
                     k: v for k, v in records.items() if kinds[k] + "s" in kernels.DIRECTORIES.values()}
-                native.manifests = registry(args.kernels, kernels, source, incremental, receipt, args.append_only)
+                native.manifests = registry(args.kernels, kernels, source, incremental, receipt, args.append_only,
+                                            quarantine=bool(signer))
             native.checkpoint(incremental, receipt, previous, inputs, prior, args.append_only)
             require((args.proof_graphs / "graphs").is_dir(), "Missing proof graphs")
             contract = Contract()
@@ -118,7 +132,7 @@ def main():
             saved = dict(meta=dict(version=VERSION, codes=codes, policy=batch.policy, **data),
                          passed_rows=plan.passed_rows, passed_removed=plan.passed_removed)
             manifest = stage(out, contract, previous, result, inputs, uid, datetime.now(timezone.utc),
-                             state, saved)
+                             state, saved, signer=signer)
         finally:
             state.close()
         print(f"Rebuilt {result.materialized} records and rewrote {len(result.writes)} of "

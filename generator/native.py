@@ -6,6 +6,7 @@ import re
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from .checks import RELEASES, release_rows
 from .bounds import instance, specialization
 from .common import decode, digest, encode, inside, pinned, require
 
@@ -20,7 +21,9 @@ def verify(envelope, trust, contract):
     d = contract.check("descriptor", decode(raw.decode("utf-8")))
     require(pinned(d["source_revision"]) and d["exports"], "Missing pinned source or exports")
     require(re.fullmatch(r"https://github\.com/opentanuki/kernels/releases/download/[\w.+-]+/[\w.+-]+",
-                         d["url"]), "Unapproved artifact location")
+                         d["url"]) or (d["format"] == "so" and re.fullmatch(
+                re.escape(RELEASES) + r"v1-native-[a-f0-9]{32}/" + d["sha256"] + r"\.so", d["url"])),
+            "Unapproved artifact location")
     return d
 
 
@@ -62,6 +65,9 @@ class Native:
         self.prior = None
         self.touched = set()
         self.unbound = set()
+        self.restored = set()
+        self.candidates = {}
+        self.append_only = False
 
     def checkpoint(self, plan, receipt, previous, inputs, old, append_only):
         """Only a trusted, prefix-preserving inventory can reuse signed exports and reports."""
@@ -80,40 +86,41 @@ class Native:
         require(reusable or not append_only, "Native inputs changed outside the append batch")
         if reusable:
             self.prior = old
+            self.append_only = append_only
             self.unbound.update(saved["unbound"])
             for k in ("artifacts", "reports"):
                 self.inventory[k] = self.inventory.get(k, [])[before.get(k, 0):]
 
-    def restore(self, live, emit, published, available):
-        """Reconstruct export lookups from the previous publication, without opening binaries.
+    def restore(self, mid, live, published, available):
+        """Read only the affected map. Other maps keep their candidate files and kernel links."""
+        base = f"maps/{mid}/"
+        if self.prior is None or mid in self.restored or not self.prior.exists(base + "kernels.json"):
+            return
+        self.restored.add(mid)
+        self.rows[mid].extend(self.prior.get(base + "performance.json")["measurements"])
+        for impl in self.prior.get(base + "kernels.json")["implementations"]:
+            if self.append_only:
+                self.candidates[impl["id"]] = impl
+            for kernel in impl["kernels"]:
+                kid, items = kernel["id"], kernel["artifacts"]
+                self.by_kernel[kid].extend(items)
+                live[kid]["_meta"]["artifacts"] = [a["sha256"] for a in items]
+                for a in items:
+                    sha = a["sha256"]
+                    published.setdefault(sha, a)
+                    available.update((kid, sha, t, f) for t in a["data_types"] for f in a["layouts"])
 
-        This reads every map's candidate and measurement index, so it runs only
-        when new signed artifacts or reports arrive.
-        """
-        for path in self.prior.paths("artifacts/"):
-            emit(path, "envelope", self.prior.get(path))
-        for path in self.prior.paths("maps/"):
-            if path.endswith("/performance.json"):
-                doc = self.prior.get(path)
-                self.rows[doc["map"]].extend(doc["measurements"])
-            elif path.endswith("/kernels.json"):
-                doc = self.prior.get(path)
-                for impl in doc["implementations"]:
-                    for kernel in impl["kernels"]:
-                        kid = kernel["id"]
-                        items = kernel["artifacts"]
-                        self.by_kernel[kid].extend(items)
-                        live[kid]["_meta"]["artifacts"] = [a["sha256"] for a in items]
-                        for a in items:
-                            sha = a["sha256"]
-                            published[sha] = a
-                            available.update((kid, sha, t, f) for t in a["data_types"] for f in a["layouts"])
+    def instance_for(self, live, m):
+        if m["id"] in self.candidates:
+            return self.candidates[m["id"]]["instance"]
+        return instance(m["map"], specialization(live[m["map"]], params(live, m)))
 
     def attach(self, live, emit, contract):
         published = {}
         available = set()
         if self.prior is not None:
-            self.restore(live, emit, published, available)
+            for mid in self.touched:
+                self.restore(mid, live, published, available)
         revoked = self.trust["revocations"]
         for item in self.inventory.get("artifacts", []):
             env = item["envelope"]
@@ -126,12 +133,14 @@ class Native:
             raw = inside(self.folder, item["file"]).read_bytes()
             require(len(raw) == d["size_bytes"] and digest(raw) == sha, "Wrong artifact bytes")
             require(sha not in self.unbound, "Previously unbound measurements require a full rebuild")
-            require(sha not in published, "Duplicate artifact")
+            require(sha not in published and not (self.prior and self.prior.exists(f"artifacts/{sha}.json")),
+                    "Duplicate artifact")
             published[sha] = d
             emit(f"artifacts/{sha}.json", "envelope", env)
             for e in d["exports"]:
                 kid = e["kernel"]
                 self.touched.add(e["map"])
+                self.restore(e["map"], live, published, available)
                 k = live[kid]
                 impl = live[k["implementation"]]
                 m = self.manifests[impl["id"]]
@@ -156,12 +165,29 @@ class Native:
                     platform = {x: d[x] for x in ("os", "architecture", "abi_version", "libc",
                                                   "minimum_libc", "runtime") if x in d}
                     self.by_kernel[kid].append(dict(platform, sha256=sha, layouts=formats, data_types=types))
+            if "check" in item:
+                check = item["check"]
+                source = inside(self.folder, check["file"]).read_bytes()
+                require(digest(source) == check["sha256"], "Corrupt release check")
+                report = decode(source)
+                require(report["artifact"] == sha, "Check covers different library bytes")
+                path = d["url"].rsplit("/", 1)[0] + "/" + check["sha256"] + ".json"
+                for row in release_rows(d, report, path):
+                    m = self.manifests[live[row["kernel"]]["implementation"]]
+                    measurements(row)
+                    row["instance"] = self.instance_for(live, m)
+                    self.rows[m["map"]].append(row)
+                    self.delta[m["map"]].append(row)
         for report in self.inventory.get("reports", []):
             raw = inside(self.folder, report["file"]).read_bytes()
             require(digest(raw) == report["sha256"], "Report digest mismatch")
             for row in decode(raw):
                 kid, sha = row["kernel"], row["artifact"]
+                if self.prior and kid in live:
+                    self.restore(self.manifests[live[kid]["implementation"]]["map"], live, published, available)
                 if sha not in published:
+                    require(not self.prior or not self.prior.exists(f"artifacts/{sha}.json"),
+                            "Unmatched measurement")
                     self.unbound.add(sha)
                     continue
                 require((kid, sha, row["dtype"], row["layout"]) in available, "Unmatched measurement")
@@ -178,7 +204,7 @@ class Native:
                             and guarantee["scope"] == {"kernel": kid, "artifact": sha, "dtype": row["dtype"]}
                             and guarantee in self.inventory.get("reviewed_guarantees", []),
                             "Unreviewed guarantee")
-                row["instance"] = instance(m["map"], specialization(live[m["map"]], params(live, m)))
+                row["instance"] = self.instance_for(live, m)
                 self.rows[m["map"]].append(row)
                 self.delta[m["map"]].append(row)
 
@@ -186,6 +212,15 @@ class Native:
         candidates = []
         for key in mapping["_meta"]["implementations"]:
             if key not in self.manifests:
+                continue
+            if key in self.candidates:
+                # Only the linked circuit revision or appended binaries can
+                # change on an existing candidate in an append-only batch.
+                old = self.candidates[key]
+                revision = live[old["circuit"]]["_meta"]["revision"]
+                kernels = [dict(k, artifacts=sorted(self.by_kernel[k["id"]], key=lambda x: x["sha256"]))
+                           for k in old["kernels"]]
+                candidates.append(dict(old, circuit_revision=revision, kernels=kernels))
                 continue
             m = self.manifests[key]
             c, a = live[m["circuit"]], live[m["algorithm"]]
@@ -220,7 +255,13 @@ def params(live, manifest):
     fixed = {}
     for source in (live[manifest["algorithm"]], live[manifest["circuit"]], manifest):
         for name, value in source.get("parameters", {}).items():
-            require(fixed.setdefault(name, value) == value, f"Conflicting {name} on {manifest['id']}")
+            # Circuit literal wrappers are part of the public instance key.
+            # The kernel registry writes the same string without its wrapper.
+            expected = fixed.setdefault(name, value)
+            if source is manifest and isinstance(value, str) and expected == {"literal": value}:
+                continue
+            require(type(expected) is type(value) and expected == value,
+                    f"Conflicting {name} on {manifest['id']}")
     return fixed
 
 

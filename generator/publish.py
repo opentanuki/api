@@ -12,12 +12,13 @@ from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass, replace
 import os
+import re
 from pathlib import Path
 
 import rfc8785
 
 from .bounds import IMPLIES, PREDICATE_SEMANTICS, domain_facts, instance, intervals, specialization
-from .catalogue import DERIVED, evidence_filter, navigation, program, program_file
+from .catalogue import DERIVED, evidence_filter, navigation, program, program_file, result_delta
 from .common import digest, encode, inside, require
 from .incremental import check_response
 from .leaders import project
@@ -210,7 +211,7 @@ class Builder:
             else:
                 nav_fp = row.nav
             if kind == "kernel":
-                art_fp = row.art if self.plan.native else fingerprint(self.artifacts.get(key, []))
+                art_fp = (row.art if self.reuse_artifacts(key) else fingerprint(self.artifacts.get(key, [])))
             else:
                 art_fp = None
             parts = dict(body=body_fp, nav=nav_fp, prog=self.program_fp(key, kind, r),
@@ -237,14 +238,20 @@ class Builder:
                 else:
                     meta["program"] = program(kind, r, self.paths[key], self.lint)
             if kind == "kernel":
-                meta["artifacts"] = (before["_meta"]["artifacts"] if self.plan.native
+                meta["artifacts"] = (before["_meta"]["artifacts"] if self.reuse_artifacts(key)
                                      else self.artifacts.get(key, []))
             if extras is not None:
                 meta.update(extras)
             if key not in self.reuse:
                 schema = self.lint.SCHEMAS[kind]
                 for path, ref, _ in self.lint.references(schema, r, schema):
-                    require(ref in self.live or ref in self.retired, f"{key}.{path}: unpublished target {ref}")
+                    # The v1 assessment records the editor's sources in the
+                    # database. A citation is not a published complexity bound.
+                    editorial = (kind in ("object", "map", "problem") and self.kinds.get(ref) == "result"
+                                 and re.fullmatch(r"(?:complexity_assessment|assessment|specialized_assessments\[\d+\])"
+                                                  r"\.based_on\[\d+\]", path))
+                    require(editorial or ref in self.live or ref in self.retired,
+                            f"{key}.{path}: unpublished target {ref}")
             doc = dict(body)
             doc["_meta"] = meta
         revise(doc, before, self.update)
@@ -287,14 +294,16 @@ class Builder:
     def run(self):
         plan, prior, lint, kinds = self.plan, self.prior, self.lint, self.kinds
         self.skip_links = self.links_unchanged()
-        self.reuse = set()
-        if self.skip_links:
+        self.reuse, hidden = result_delta(self.records, kinds, plan, self.rows)
+        reuse_proofs = (plan.append_only and plan.proofs and plan.same("evidence")
+                        and not any(kinds[k] == "reference" for k in plan.added))
+        if self.skip_links or reuse_proofs:
             for key, kind in kinds.items():
                 row = self.rows.get(ident_of(key))
                 if kind in ("object", "theorem") and key not in plan.added and row and row.locator and not row.retired:
                     self.reuse.add(key)
         self.live, self.retired = evidence_filter(self.records, kinds, self.publication, plan.passed,
-                                                  self.proofs, self.reuse)
+                                                  self.proofs, self.reuse, hidden=hidden)
         newly = self.retire_unselected()
         require(not (newly and plan.append_only),
                 f"Retiring published records needs a publication without --append-only: {newly[:10]}")
@@ -407,13 +416,22 @@ class Builder:
                     return False
         return True
 
+    def reuse_artifacts(self, key):
+        return self.plan.native or (self.native.prior is not None and key not in self.plan.added
+                                    and self.nav[key]["map"] not in self.native.touched)
+
     def attach_native(self):
         """Reuse every artifact while the native inputs are unchanged. Otherwise verify the new ones."""
         self.artifacts = {}
-        if self.plan.native:
+        if self.plan.native or self.native.prior is not None:
             for path in self.prior.paths("artifacts/"):
                 self.keep(path)
+        if self.plan.native:
             return
+        if self.native.prior is not None:
+            for key in self.plan.added:
+                if key in self.live and self.kinds[key] in ("kernel", "implementation"):
+                    self.native.touched.add(self.nav[key]["map"])
         holders = {}
         for key, r in self.live.items():
             if self.kinds[key] == "kernel":

@@ -47,12 +47,48 @@ class Proofs:
         return self._attestations
 
 
-def evidence_filter(records, kinds, publication, passed, proofs, reuse=frozenset()):
+def result_delta(records, kinds, plan, rows):
+    """Only new evidence can change the selection of an unchanged result on append.
+
+    A newly proved result may also unblock other previously withheld results.
+    Previously published dependencies remain known without reopening their proofs.
+    """
+    if not plan.append_only or not plan.same("evidence") or not plan.policy_same:
+        return set(), set()
+    affected = {k for k in plan.added if kinds[k] == "result"}
+    references = {k for k in plan.added if kinds[k] == "reference"}
+    for key in plan.added:
+        if kinds[key] == "verification":
+            affected.update(target for target, _ in plan.passed.get(key, ()))
+    known, hidden, dependents = set(), set(), defaultdict(list)
+    for key, kind in kinds.items():
+        if kind != "result" or key in affected:
+            continue
+        r = records[key]
+        if references and any((e.get("citation") or {}).get("reference") in references
+                              for e in r.get("evidence", []) if e.get("role") == "formalization"):
+            affected.add(key)
+        elif rows[key].locator and not rows[key].retired:
+            known.add(key)
+        else:
+            hidden.add(key)
+            for dep in r.get("dependencies", []):
+                dependents[dep].append(key)
+    pending = list(affected)
+    while pending:
+        for key in dependents.get(pending.pop(), ()):
+            if key in hidden:
+                hidden.remove(key)
+                pending.append(key)
+    return known, hidden
+
+
+def evidence_filter(records, kinds, publication, passed, proofs, reuse=frozenset(), *, hidden=frozenset()):
     """Select the published claims and return them with the retired records.
 
-    `passed` maps each verification to its passing targets. Objects and
-    theorems in `reuse` keep their previous decision, so their bodies come from
-    the previous publication and their proofs are not consulted.
+    `passed` maps each verification to its passing targets. Items in `reuse`
+    keep their published bodies and proof decisions. Previously omitted results
+    in `hidden` have no new evidence or newly available dependencies.
     """
     retired = {}
     for key, row in records.items():
@@ -69,12 +105,14 @@ def evidence_filter(records, kinds, publication, passed, proofs, reuse=frozenset
             for target, proof in items:
                 evidence[target][tuple(proof)].add(key)
     accepted = publication.accepted_formalizations({k: r for k, r in live.items() if kinds[k] == "reference"})
-    results = publication.release_results([r for k, r in live.items() if kinds[k] == "result"], (),
-                                          passed=evidence, accepted=accepted)
+    known = {k for k in reuse if kinds[k] == "result"}
+    pending = [r for k, r in live.items() if kinds[k] == "result" and k not in known and k not in hidden]
+    results = (publication.release_results(pending, (), passed=evidence, known=known, accepted=accepted)
+               if pending else {})
 
     for key, r in list(live.items()):
         kind = kinds[key]
-        if kind == "result":
+        if kind == "result" and key not in known:
             if key in results:
                 live[key] = results[key]
             else:

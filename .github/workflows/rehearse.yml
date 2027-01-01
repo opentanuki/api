@@ -1,0 +1,61 @@
+name: Rehearse static v1 publication
+run-name: Check static v1 pages at ${{ github.sha }}
+
+# Explicit first-install check only. No releases, production credentials or
+# automatic audits on database, graph, kernel or ordinary API updates.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/rehearse.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test-pages]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: api
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: opentanuki/database
+          path: database
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: opentanuki/kernels
+          path: kernels
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: opentanuki/proof-graphs
+          path: proof-graphs
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /graphs/*/manifest.json
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: opentanuki/opentanuki
+          ref: 3e0445d8309075812b2b5041e148f99ee9376679
+          path: client
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r api/requirements.txt ./client
+      - name: Rebuild on a clean workspace with an encrypted checkpoint and two static releases
+        working-directory: api
+        shell: bash
+        run: |
+          python -m tests.production_smoke --catalogue | tee ../rehearsal.log
+          grep -q '^Validated 0 records, reused [1-9]' ../rehearsal.log
