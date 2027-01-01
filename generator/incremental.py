@@ -79,7 +79,7 @@ def _prepare(state, batch, previous, inputs, publication, codes, full, append_on
         else:
             passed[key] = [list(item) for item in publication.passed_targets(batch.records[key])]
             passed_rows[key] = (tag, passed[key])
-    data = {k: state.meta[k] for k in ("inventory", "registry") if usable and k in state.meta}
+    data = {k: state.meta[k] for k in ("inventory", "registry", "withheld") if usable and k in state.meta}
     plan = Append(added, passed, False, False, full=not usable, removed=removed, sources=sources,
                   policy_same=usable and state.meta.get("policy") == batch.policy, codes=codes,
                   saved_codes=state.meta.get("codes", {}) if usable else {}, passed_rows=passed_rows,
@@ -161,17 +161,19 @@ def native_reset(plan, prior, records, kinds):
     return False
 
 
-def registry(folder, kernels, source, plan, receipt, append_only):
+def registry(folder, kernels, source, plan, receipt, append_only, *, quarantine=False):
     """Compare new native manifests with new IDs against the combined source lookup."""
     from .common import inside
     from yaml import safe_load
 
     data = receipt[1]
     prior = data.get("registry")
+    withheld = data.setdefault("withheld", {})
+    require(quarantine or not withheld, "Withheld native implementations require review")
     if plan and plan.native:
         return {}
     if plan and plan.registry_unchanged and prior is not None:
-        return {row["id"]: row for _, row in prior.values()}
+        return {row["id"]: row for _, row in prior.values() if row["id"] not in withheld}
     # The CLI has pinned a clean tree. A Git diff detects edits and
     # removals without statting, reading or parsing old implementation files.
     if (append_only and plan and getattr(plan, "registry_base", None) and prior is not None
@@ -197,6 +199,22 @@ def registry(folder, kernels, source, plan, receipt, append_only):
         plan.registry_append = delta
     selected = [(p, row) for p, (_, row) in entries.items() if not delta or p not in prior]
     errors = kernels.compare(source, folder, entries=selected, added=plan.added if delta else None)
+    if errors and quarantine:
+        # A catalogue can reclassify a circuit ahead of a new native release.
+        # Keep checking every other field. Never relabel a library or expose
+        # a candidate under the wrong algorithm, including on a warm start.
+        for directory, m in selected:
+            iid = m["id"]
+            impl = source.get(iid, {})
+            old, new = m["algorithm"], impl.get("algorithm")
+            if (old == new or impl.get("circuit") != m["circuit"]
+                    or any(source.get(a, {}).get("map") != m["map"] for a in (old, new))):
+                continue
+            reason = f"{iid}: algorithm {new} differs from {old} in {directory}/implementation.yml"
+            if reason in errors:
+                withheld[iid] = reason
+                print("Withholding native candidate", reason, flush=True)
+                errors.remove(reason)
     require(not errors, "\n".join(errors[:20]))
     data["registry"] = entries
-    return {row["id"]: row for _, row in entries.values()}
+    return {row["id"]: row for _, row in entries.values() if row["id"] not in withheld}

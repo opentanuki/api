@@ -75,6 +75,8 @@ def build_one(repo, out, folder, iid, directory, signer, jobs, contract):
         k = decode(inside(out, f"kernels/{kid}.json").read_bytes())
         require(k["id"] == kid and k["implementation"] == iid and not k["_meta"].get("retired")
                 and k["source"]["path"] == directory + "/" + v["source"], "Unpublished kernel")
+        require(k["_meta"]["algorithm"] == manifest["algorithm"] and k["circuit"] == manifest["circuit"],
+                "Withheld native candidate. Reconcile the algorithm and circuit before building.")
         revisions.add(k["source"]["revision"])
     require(len(revisions) == 1, "Mixed source revisions for " + iid)
     raw, descriptor, report = library(repo, directory, manifest, revisions.pop(), jobs)

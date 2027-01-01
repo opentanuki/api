@@ -256,6 +256,17 @@ class AppendPublication(unittest.TestCase):
         plan = Append(set(), {}, False, True)
         with patch("yaml.safe_load", side_effect=AssertionError):
             registry(self.root, kernels, fixture.RECORDS, plan, receipt, True)
+        records = dict(fixture.RECORDS, A000002=dict(id="A000002", map="M000001"))
+        records["I000001"] = dict(records["I000001"], algorithm="A000002")
+        held = (None, {})
+        self.assertEqual(registry(self.root, kernels, records, None, held, False, quarantine=True), {})
+        self.assertIn("I000001", held[1]["withheld"])
+        plan.registry_unchanged = True
+        self.assertEqual(registry(self.root, kernels, {}, plan, held, True, quarantine=True), {})
+        plan.registry_unchanged = False
+        records["K000001"] = dict(records["K000001"], architecture="unknown")
+        with self.assertRaisesRegex(ValueError, "architecture"):
+            registry(self.root, kernels, records, None, (None, {}), False, quarantine=True)
         path.unlink()
         with self.assertRaises(ValueError):
             registry(self.root, kernels, fixture.RECORDS, plan, receipt, True)

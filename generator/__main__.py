@@ -116,7 +116,8 @@ def main():
             if args.kernels and not (incremental and incremental.native):
                 source = {} if incremental and incremental.registry_unchanged else {
                     k: v for k, v in records.items() if kinds[k] + "s" in kernels.DIRECTORIES.values()}
-                native.manifests = registry(args.kernels, kernels, source, incremental, receipt, args.append_only)
+                native.manifests = registry(args.kernels, kernels, source, incremental, receipt, args.append_only,
+                                            quarantine=bool(signer))
             native.checkpoint(incremental, receipt, previous, inputs, prior, args.append_only)
             require((args.proof_graphs / "graphs").is_dir(), "Missing proof graphs")
             contract = Contract()
