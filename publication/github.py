@@ -1,0 +1,135 @@
+"""GitHub Releases transport for immutable native batches and a rolling v1 checkpoint."""
+from base64 import b64decode
+from datetime import datetime, timezone
+from hashlib import file_digest
+import os
+from pathlib import Path
+import re
+import subprocess
+
+from generator.common import decode, encode, pinned, require
+from .publisher import REPOS
+
+REPO = "opentanuki/api"
+STATE = "v1-publication-state"
+PREFIX = r"[0-9]{12}-[0-9a-f]{32}"
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", *map(str, args)], text=True).strip()
+
+
+def release(tag, *args):
+    return gh("release", *args[:1], tag, "--repo", REPO, *args[1:])
+
+
+def info(tag):
+    return decode(gh("api", f"repos/{REPO}/releases/tags/{tag}"))
+
+
+def assets(tag):
+    value = info(tag)
+    require(not value["draft"] and value["tag_name"] == tag, "Unexpected release")
+    rows = value["assets"]
+    if len(rows) >= 30:
+        pages = decode(gh("api", "--paginate", "--slurp",
+                          f"repos/{REPO}/releases/{value['id']}/assets?per_page=100"))
+        rows = [item for page in pages for item in page]
+    return {a["name"]: a for a in rows if a["state"] == "uploaded"}
+
+
+def verify(files, remote):
+    for file in files:
+        entry = remote[file.name]
+        with file.open("rb") as f:
+            expected = "sha256:" + file_digest(f, "sha256").hexdigest()
+        require(entry["size"] == file.stat().st_size and entry["digest"] == expected,
+                "Asset upload verification failed: " + file.name)
+
+
+def create(tag, title, *files):
+    release(tag, "create", "--prerelease", "--latest=false", "--target", os.environ["GITHUB_SHA"],
+            "--title", title, "--notes", title, *files)
+    verify(files, assets(tag))
+
+
+def download(name, dest):
+    release(STATE, "download", "--pattern", name, "--dir", dest)
+    return dest / name
+
+
+def current(dest):
+    listing = assets(STATE)
+    cursors = sorted(k[:-5] for k in listing if re.fullmatch(PREFIX + r"\.json", k))
+    require(cursors, "Missing checkpoint cursor. Restore the release. No full fallback.")
+    name = cursors[-1]
+    require(name + ".bin" in listing, "Restore the missing encrypted checkpoint")
+    envelope = decode(download(name + ".json", dest).read_bytes())
+    # Public scheduling hint only. The signing job authenticates it before use.
+    cursor = decode(b64decode(envelope["payload"], validate=True))
+    require(name == prefix(cursor), "Wrong checkpoint name")
+    return cursor, name, name + ".live" in listing
+
+
+def prefix(cursor):
+    return f'{cursor["generation"]:012d}-{cursor["update"]}'
+
+
+def heads():
+    refs = {name: gh("api", f"repos/opentanuki/{name}/commits/main", "--jq", ".sha") for name in REPOS}
+    require(all(pinned(sha) for sha in refs.values()), "Invalid source revision")
+    return refs
+
+
+def probe(dest, mode, limit):
+    require(0 <= limit <= 32, "Select 0 to 32 new implementations per architecture")
+    if mode == "rehearse":
+        return dict(active=True, recover=False, heads=heads(), name="", mode=mode, limit=1)
+    if mode == "bootstrap":
+        # This check must succeed. A missing token or network error is not an empty repository.
+        existing = gh("api", "--paginate", f"repos/{REPO}/releases?per_page=100", "--jq", ".[].tag_name")
+        require(STATE not in existing.splitlines(), "Already initialized. Select update.")
+        old, name, deployed = {}, "", True
+    else:
+        old, name, deployed = current(dest)
+    refs = heads()
+    active = (not deployed or mode in ("bootstrap", "retry") or old.get("heads") != refs
+              or old.get("api_revision") != os.environ["GITHUB_SHA"]
+              or (limit > 0 and any(old["pending"].values()))
+              or datetime.now(timezone.utc) >= datetime.fromisoformat(old["renew_after"]))
+    return dict(active=bool(active), recover=not deployed, heads=refs, name=name, mode=mode, limit=limit)
+
+
+def commit(work, tag, cursor, envelope, sealed, first):
+    """Upload and verify binaries first. Publish the signed cursor last as the commit point."""
+    files = sorted((work / "assets").iterdir())
+    if files:
+        require(len(files) <= 1000 and re.fullmatch(r"v1-native-[0-9a-f]{32}", tag), "Bad release batch")
+        create(tag, "Open TANUKI v1 native libraries and release checks", *files)
+    name = prefix(cursor)
+    binary, receipt = (work / (name + ext) for ext in (".bin", ".json"))
+    sealed.rename(binary)
+    receipt.write_bytes(encode(envelope))
+    if first:
+        create(STATE, "Open TANUKI v1 encrypted publication state", binary, receipt)
+    else:
+        for file in (binary, receipt):
+            release(STATE, "upload", file)
+            verify([file], assets(STATE))
+    return name
+
+
+def acknowledge(dest, name):
+    """Only a successful Pages deployment advances the live marker. Keep two recovery points."""
+    require(re.fullmatch(PREFIX, name), "Invalid publication name")
+    listing = assets(STATE)
+    ready = sorted(k[:-5] for k in listing if re.fullmatch(PREFIX + r"\.json", k))
+    require(ready[-1] == name, "A newer deployment exists")
+    live = dest / (name + ".live")
+    if live.name not in listing:
+        live.write_text(name)
+        release(STATE, "upload", live)
+        verify([live], assets(STATE))
+    for path, item in listing.items():
+        if re.fullmatch(PREFIX + r"\.(?:bin|json|live)", path) and path.split(".")[0] < ready[-2:][0]:
+            gh("api", "-X", "DELETE", f"repos/{REPO}/releases/assets/{item['id']}")

@@ -1,0 +1,7 @@
+# The database checkpoint includes the Python and validation package versions.
+-r ../requirements.txt
+PyYAML==6.0.5
+jsonschema==4.26.0
+referencing==0.37.0
+rfc8785==0.1.4
+numpy==2.6.0

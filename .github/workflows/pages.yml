@@ -1,0 +1,251 @@
+name: Publish static v1 API
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [update, bootstrap, retry, rehearse]
+        description: Bootstrap once. Retry includes withheld jobs. Rehearse writes no releases.
+        required: true
+        default: update
+      limit:
+        description: New implementations per architecture (0 to 32)
+        type: number
+        default: 16
+        required: true
+  schedule:
+    - cron: '13,43 * * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pages.yml', 'publication/**', 'generator/**', 'signing/**', 'schemas/**']
+
+concurrency:
+  group: static-v1-publication
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  MODE: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[check-pages]') && 'rehearse' || inputs.mode || 'update' }}
+  LIMIT: ${{ github.event.inputs.limit || '16' }}
+
+jobs:
+  plan:
+    if: github.repository == 'opentanuki/api' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      active: ${{ steps.probe.outputs.active }}
+      heads: ${{ steps.probe.outputs.heads }}
+      targets: ${{ steps.select.outputs.targets }}
+      rehearsal: ${{ steps.mode.outputs.rehearsal }}
+    steps:
+      - name: Check configuration
+        id: mode
+        env:
+          CONFIGURED: ${{ secrets.OT_V1_SIGNING_KEY != '' }}
+        run: |
+          if [[ "$MODE" == rehearse ]]; then
+            echo 'rehearsal=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$CONFIGURED" != true ]]; then
+            echo '::notice::Set OT_V1_SIGNING_KEY and run bootstrap once to enable publishing.'
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 1; fi
+            exit 0
+          fi
+          echo 'enabled=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        if: steps.mode.outputs.enabled == 'true'
+        with:
+          path: api
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        if: steps.mode.outputs.enabled == 'true'
+        with:
+          python-version: "3.12.16"
+      - name: Check release cursor and repository heads
+        if: steps.mode.outputs.enabled == 'true'
+        working-directory: api
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install -r requirements.txt
+          python -m publication probe
+      - uses: actions/checkout@v6
+        if: steps.probe.outputs.active == 'true'
+        with:
+          repository: opentanuki/kernels
+          ref: ${{ fromJSON(steps.probe.outputs.heads).kernels }}
+          path: kernels
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select only additions and pending work
+        id: select
+        if: steps.probe.outputs.active == 'true'
+        working-directory: api
+        run: python -m publication plan
+      - uses: actions/upload-artifact@v6
+        if: steps.probe.outputs.active == 'true'
+        with:
+          name: selection
+          path: transfer/
+          retention-days: 1
+
+  compile:
+    needs: plan
+    if: needs.plan.outputs.active == 'true' && needs.plan.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    runs-on: ${{ matrix.target == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: api
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: opentanuki/database
+          ref: ${{ fromJSON(needs.plan.outputs.heads).database }}
+          path: database
+          sparse-checkout: |
+            implementations
+            kernels
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: opentanuki/kernels
+          ref: ${{ fromJSON(needs.plan.outputs.heads).kernels }}
+          path: kernels
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: selection
+          path: transfer
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12.16"
+      - name: Compile and measure only selected libraries
+        working-directory: api
+        run: |
+          python -m pip install -r publication/requirements.txt
+          python -m publication build
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.target }}
+          path: built/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+
+  package:
+    needs: [plan, compile]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.active == 'true' &&
+      (needs.compile.result == 'success' || (needs.compile.result == 'skipped' && needs.plan.outputs.targets == '[]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    outputs:
+      publication: ${{ steps.stage.outputs.name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: api
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: opentanuki/database
+          ref: ${{ fromJSON(needs.plan.outputs.heads).database }}
+          path: database
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: opentanuki/kernels
+          ref: ${{ fromJSON(needs.plan.outputs.heads).kernels }}
+          path: kernels
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: opentanuki/proof-graphs
+          ref: ${{ fromJSON(needs.plan.outputs.heads)['proof-graphs'] }}
+          path: proof-graphs
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /graphs/*/manifest.json
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: selection
+          path: transfer
+      - uses: actions/download-artifact@v7
+        if: needs.plan.outputs.targets != '[]'
+        with:
+          pattern: '*64*'
+          path: builds
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12.16"
+      - working-directory: api
+        run: python -m pip install -r publication/requirements.txt
+      - name: Check two-platform static package with a disposable key
+        if: needs.plan.outputs.rehearsal == 'true'
+        working-directory: api
+        run: python -m publication rehearse
+      - name: Authenticate state, append metadata and publish verified assets
+        if: needs.plan.outputs.rehearsal != 'true'
+        id: stage
+        working-directory: api
+        env:
+          OT_V1_SIGNING_KEY: ${{ secrets.OT_V1_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -m publication stage
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: [plan, package]
+    if: >-
+      !cancelled() && needs.package.result == 'success' && needs.plan.outputs.rehearsal != 'true' &&
+      needs.package.outputs.publication != ''
+    permissions:
+      pages: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: pages
+
+  confirm:
+    needs: [package, deploy]
+    if: "!cancelled() && needs.deploy.result == 'success'"
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: api
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12.16"
+      - working-directory: api
+        run: python -m pip install -r requirements.txt
+      - name: Record the deployed checkpoint and prune superseded state
+        working-directory: api
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLICATION: ${{ needs.package.outputs.publication }}
+        run: python -m publication ack
