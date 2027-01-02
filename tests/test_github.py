@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -270,6 +271,21 @@ class Releases(unittest.TestCase):
             github.acknowledge(self.root, self.name)
             self.assertEqual(command.call_count, 3)
             self.assertTrue(all(c.args[-1].endswith("/assets/0") for c in command.call_args_list))
+
+    def test_cleanup_failure_cannot_block_timer_but_live_marker_failure_does(self):
+        names = [github.prefix(dict(self.cursor, generation=i)) for i in (0, 1, 2)]
+        listing = {key + ".json": dict(id=i) for i, key in enumerate(names)}
+        failure = subprocess.CalledProcessError(1, "gh")
+        with patch.object(github, "assets", return_value=listing), \
+                patch.object(github, "gh", side_effect=failure) as command:
+            with self.assertRaises(subprocess.CalledProcessError):
+                github.acknowledge(self.root, self.name)
+            self.assertEqual(command.call_args.args[:2], ("release", "upload"))
+            listing[self.name + ".live"] = dict(id=3)
+            command.reset_mock()
+            github.acknowledge(self.root, self.name)
+            command.assert_called_once_with("api", "--silent", "-X", "DELETE",
+                                            "repos/opentanuki/api/releases/assets/0")
 
     def test_pages_does_not_follow_links_or_include_keys(self):
         site = self.work / "web/v1"

@@ -197,6 +197,17 @@ def commit(work, tag, cursor, envelope, sealed, first):
     return name
 
 
+def prune(asset_id):
+    """Cleanup runs after the verified live marker. A failed DELETE can wait until the next pass."""
+    try:
+        gh("api", "--silent", "-X", "DELETE", f"repos/{REPO}/releases/assets/{asset_id}")
+    except subprocess.CalledProcessError:
+        # A completed DELETE can also return an empty or truncated response.
+        # The next listing selects any remaining obsolete assets again.
+        print(f"::warning::Could not confirm cleanup of expired asset {asset_id}. "
+              "Continuing backfill from the deployed checkpoint.")
+
+
 def acknowledge(dest, name):
     """Only a successful Pages deployment advances the live marker. Keep two recovery points."""
     require(re.fullmatch(PREFIX, name), "Invalid publication name")
@@ -214,7 +225,7 @@ def acknowledge(dest, name):
     cutoff = datetime.now(timezone.utc) - timedelta(days=1)
     for (_, asset_id), (replaced, _) in zip(archives, archives[1:]):
         if datetime.fromisoformat(replaced) < cutoff:
-            gh("api", "-X", "DELETE", f"repos/{REPO}/releases/assets/{asset_id}")
+            prune(asset_id)
     for path, item in listing.items():
         if re.fullmatch(PREFIX + r"\.(?:bin|json|live)", path) and path.split(".")[0] < ready[-2:][0]:
-            gh("api", "-X", "DELETE", f"repos/{REPO}/releases/assets/{item['id']}")
+            prune(item["id"])
