@@ -97,6 +97,8 @@ def stage(temp, rehearsal):
     cursor = publish(BASE, work, chosen, BASE / "builds", pem, receipt, previous)
     if not rehearsal:
         cursor["slot"] = request["slot"]
+        if request.get("deferred_database"):
+            cursor["deferred_database"] = request["deferred_database"]
     pages(work, BASE / "site")
     envelope = seal(work, sealed, signer, cursor)
     for target, jobs in cursor["failed"].items():

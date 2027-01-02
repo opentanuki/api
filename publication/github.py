@@ -6,12 +6,15 @@ import os
 import re
 import subprocess
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 from generator.common import decode, encode, inside, pinned, require
-from .publisher import REPOS
+from .publisher import KEY_ID, REPOS
 from .queue import check_limit
 
 REPO = "opentanuki/api"
 STATE = "v1-publication-state"
+PUBLIC_KEY = "sefSnLa2Xz2E1UZfVhszDkqImPwthkZKqYBNT/u8Tpc="
 PREFIX = r"[0-9]{12}-[0-9a-f]{32}"
 
 
@@ -67,8 +70,12 @@ def current(dest):
             "Missing deployed checkpoint cursor. Restore the release.")
     require(name + ".bin" in listing, "Restore the missing encrypted checkpoint")
     envelope = decode(download(name + ".json", dest).read_bytes())
-    # Public scheduling hint only. The signing job authenticates it before use.
-    cursor = decode(b64decode(envelope["payload"], validate=True))
+    # A backfill can check out these revisions, so authenticate before planning.
+    require(envelope["key_id"] == KEY_ID, "Unexpected checkpoint signer")
+    raw = b64decode(envelope["payload"], validate=True)
+    key = Ed25519PublicKey.from_public_bytes(b64decode(PUBLIC_KEY, validate=True))
+    key.verify(b64decode(envelope["signature"], validate=True), raw)
+    cursor = decode(raw)
     require(name == prefix(cursor), "Wrong checkpoint name")
     return cursor, name, name + ".live" in listing
 
@@ -92,6 +99,19 @@ def next_wake(window):
     return (window + 1) * 1800 + (24 + 2) * 60
 
 
+def needs_migration(base, head):
+    """Detect known append blockers. The generator still enforces append-only."""
+    require(pinned(base) and pinned(head), "Invalid database revisions")
+    paths = decode(gh("api", f"repos/opentanuki/database/compare/{base}...{head}",
+                      "--jq", "[.files[] | [.filename, .status]]"))
+    for path, status in paths:
+        if path.startswith(("tools/", "schemas/", "vocabulary/")):
+            return True
+        if status != "added" and path.endswith((".yml", ".yaml")) and not path.startswith(".github/"):
+            return True
+    return False
+
+
 def probe(dest, mode, limit, *, scheduled=False, after=""):
     check_limit(limit)
     require(not after or (mode == "update" and re.fullmatch(PREFIX, after)),
@@ -113,12 +133,25 @@ def probe(dest, mode, limit, *, scheduled=False, after=""):
         print("Already published in this half-hour window")
         return dict(active=False, recover=False, heads=old["heads"], name=name, mode=mode, limit=limit)
     refs = heads()
+    deferred = None
+    if (mode == "update" and limit and deployed and any(old["pending"].values())
+            and old["heads"]["database"] != refs["database"]
+            and (old.get("deferred_database") == refs["database"]
+                 or needs_migration(old["heads"]["database"], refs["database"]))):
+        # Use one coherent, previously signed set of inputs. Never mark newer
+        # database records, implementations or proof graphs as consumed here.
+        deferred = refs["database"]
+        refs = old["heads"]
+        require(set(refs) == set(REPOS) and all(pinned(v) for v in refs.values()),
+                "Invalid checkpoint source revisions")
+        print(f"::warning::Database {deferred} needs migration. Continuing the native queue "
+              f"on published database {refs['database']}. New source changes remain pending.")
     active = (not deployed or mode in ("bootstrap", "retry") or old.get("heads") != refs
               or old.get("api_revision") != os.environ["GITHUB_SHA"]
               or (limit > 0 and any(old["pending"].values()))
               or datetime.now(timezone.utc) >= datetime.fromisoformat(old["renew_after"]))
     return dict(active=bool(active), recover=not deployed, heads=refs, name=name, mode=mode,
-                limit=limit, slot=window)
+                limit=limit, slot=window, deferred_database=deferred)
 
 
 def snapshot(work, cursor):

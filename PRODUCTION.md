@@ -87,6 +87,17 @@ window. The timer stops when the queues drain. Manual updates with the
 `after` field blank can still run immediately. If the chain stops after a
 failure, inspect the failed run and use `update` to resume from the checkpoint.
 
+The planner verifies the release cursor against `PUBLIC_KEY` in
+`publication/github.py` before using its source revisions. Keep that public
+key aligned with the signing identity during rotation. If the database has
+changed during backfill, the planner checks the changed paths for validator
+changes and edits to existing YAML records. When detected, the publisher
+warns and drains already queued binaries against the signed source revisions.
+The newer source heads stay pending until the incompatible changes are
+resolved. The cursor remembers that database revision to avoid repeating the
+comparison. Pure additions still go through the normal append path. The
+generator enforces append-only checks even if the comparison misses an edit.
+
 The builder supports ABI 3 row-major float32 and float64 kernels with scalar
 fallback and the SIMD backends tested on that runner. The source revision
 comes from the database. The builder withholds inconsistent registrations,

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from generator.common import decode, digest, encode
@@ -13,6 +14,7 @@ from publication import __main__ as cli, github
 from publication.publisher import identity
 from publication.queue import plan
 from publication.state import open_cursor, pages, restore, seal
+from signing.keys import public_base64
 
 
 class Releases(unittest.TestCase):
@@ -85,6 +87,42 @@ class Releases(unittest.TestCase):
             current.return_value = (self.cursor, self.name, True)
             self.assertTrue(github.probe(self.work, "update", 1)["active"])
             self.assertFalse(github.probe(self.work, "update", 0)["active"])
+
+    def test_probe_authenticates_source_revisions_before_checkout(self):
+        file = self.root / (self.name + ".json")
+        envelope = self.signer.envelope(encode(self.cursor))
+        file.write_bytes(encode(envelope))
+        listing = {self.name + suffix: {} for suffix in (".json", ".bin", ".live")}
+        with patch.object(github, "assets", return_value=listing), \
+                patch.object(github, "download", return_value=file), \
+                patch.object(github, "PUBLIC_KEY", public_base64(self.signer.key)):
+            self.assertEqual(github.current(self.root), (self.cursor, self.name, True))
+            changed = self.signer.envelope(encode(dict(self.cursor, heads={})))
+            file.write_bytes(encode(dict(envelope, payload=changed["payload"])))
+            with self.assertRaises(InvalidSignature):
+                github.probe(self.root, "update", 64)
+
+    def test_backfill_defers_incompatible_catalogue_without_consuming_new_heads(self):
+        self.heads["proof-graphs"] = "d"*40
+        newer = dict(self.heads, database="e"*40, kernels="f"*40)
+        self.cursor["pending"]["aarch64"] = [["I000001", "queued"]]
+        with patch.dict("os.environ", GITHUB_SHA="c"*40), patch.object(github, "heads", return_value=newer), \
+                patch.object(github, "current", return_value=(self.cursor, self.name, True)), \
+                patch.object(github, "gh") as compare:
+            compare.return_value = '[["results/R000001.yml", "added"]]'
+            self.assertEqual(github.probe(self.work, "update", 64)["heads"], newer)
+            for path in ("tools/expressions.py", "maps/example/map.yml"):
+                compare.return_value = encode([[path, "modified"]])
+                req = github.probe(self.work, "update", 64)
+                self.assertEqual(req["heads"], self.heads)
+                self.assertEqual(req["deferred_database"], newer["database"])
+            self.cursor["deferred_database"] = newer["database"]
+            compare.reset_mock()
+            self.assertEqual(github.probe(self.work, "update", 64)["heads"], self.heads)
+            self.assertEqual(github.probe(self.work, "update", 0)["heads"], newer)
+            self.cursor["pending"].clear()
+            self.assertEqual(github.probe(self.work, "update", 64)["heads"], newer)
+            compare.assert_not_called()
 
     def test_backfill_wakes_after_next_half_hour_boundary(self):
         now = datetime(2027, 1, 1, 23, 24, tzinfo=timezone.utc)
