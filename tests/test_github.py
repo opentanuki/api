@@ -124,6 +124,26 @@ class Releases(unittest.TestCase):
             self.assertEqual(github.probe(self.work, "update", 64)["heads"], newer)
             compare.assert_not_called()
 
+    def test_logstar_only_resumes_the_reviewed_pair_and_keeps_both_queues(self):
+        from generator import logstar
+        self.heads.update({"database": logstar.BASE, "proof-graphs": "d"*40})
+        self.cursor["deferred_database"] = logstar.TARGET
+        newer = dict(self.heads, database=logstar.TARGET)
+        for arch in ("x86_64", "aarch64"):
+            self.cursor["pending"][arch] = [[f"I{i:06}", arch] for i in range(1, 67)]
+        with patch.dict("os.environ", GITHUB_SHA="c"*40), patch.object(github, "heads", return_value=newer), \
+                patch.object(github, "current", return_value=(self.cursor, self.name, True)), \
+                patch.object(github, "needs_migration", side_effect=AssertionError):
+            req = github.probe(self.work, "update", 64)
+            self.assertEqual(req["heads"], newer)
+            self.assertIsNone(req["deferred_database"])
+            batch = plan(self.work, req["heads"], self.cursor, req["limit"])
+            for arch, pending in self.cursor["pending"].items():
+                self.assertEqual(batch["todo"][arch], pending[:64])
+                self.assertEqual(batch["pending"][arch], pending[64:])
+            self.heads["database"] = "a"*40
+            self.assertEqual(github.probe(self.work, "update", 64)["heads"], self.heads)
+
     def test_backfill_wakes_after_next_half_hour_boundary(self):
         now = datetime(2027, 1, 1, 23, 24, tzinfo=timezone.utc)
         for step in range(3):

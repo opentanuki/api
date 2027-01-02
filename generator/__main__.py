@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .catalogue import Proofs, load_catalogue
+from . import logstar
 from .common import decode, digest, encode, pinned, require
 from .native import Native
 from .incremental import native_reset, prepare, registry
@@ -89,7 +90,11 @@ def main():
             require(not previous["native_index"] or inventory, "Supply the native inventory")
         from tools import lint, kernels
         require(Path(lint.ROOT) == db, "Loaded a different catalogue validator")
-        batch = load_catalogue(db, lint, cache=args.cache, full=args.full, append_only=args.append_only)
+        migrating = args.append_only and logstar.applies(previous.get("database_revision"), inputs["database_revision"])
+        if migrating:
+            batch = logstar.migrate(db, args.cache and args.cache.resolve(), lint)
+        else:
+            batch = load_catalogue(db, lint, cache=args.cache, full=args.full, append_only=args.append_only)
         codes = code_fingerprints(lint)
         plan, receipt, rows = prepare(out, batch, previous, inputs, publication, codes, args.full,
                                       args.append_only)
@@ -133,6 +138,8 @@ def main():
                          passed_rows=plan.passed_rows, passed_removed=plan.passed_removed)
             manifest = stage(out, contract, previous, result, inputs, uid, datetime.now(timezone.utc),
                              state, saved, signer=signer)
+            if migrating:
+                logstar.verify(out)
         finally:
             state.close()
         print(f"Rebuilt {result.materialized} records and rewrote {len(result.writes)} of "

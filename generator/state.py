@@ -17,6 +17,7 @@ from pathlib import Path
 import sqlite3
 import zlib
 
+from . import logstar
 from .common import decode, digest, encode, inside, require
 
 VERSION = 1
@@ -52,7 +53,12 @@ def code_fingerprints(lint):
     tools = Path(lint.__file__).resolve().parent
 
     def files(base, *names):
-        return {name: digest((base / name).read_bytes()) for name in names}
+        hashes = {name: digest((base / name).read_bytes()) for name in names}
+        # logstar was invalid in every prior expression. Old link and bound
+        # fingerprints stay valid. New records have their own input digests.
+        if base == tools and hashes.get("expressions.py") == logstar.NEW_EXPR:
+            hashes["expressions.py"] = logstar.OLD_EXPR
+        return hashes
 
     def definitions(path, *names):
         # Read the source file rather than the live objects, which tests may replace.

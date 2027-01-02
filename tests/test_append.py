@@ -261,6 +261,42 @@ class AppendPublication(unittest.TestCase):
                 self.publish(4, "--append-only")
         self.assertEqual(load_state(self.out)[1], updated)
 
+    def test_logstar_delta_reuses_unchanged_proofs_and_resumes_ordinary_appends(self):
+        from generator import logstar
+        from tools import incremental, lint, publication
+
+        self.add(2)
+        _, before = self.publish(1)
+        ref = self.fixture.data["references/P000002.yml"]
+        ref["acceptance"] = dict(status="accepted", basis="Audited Lean proof.", date="2027-01-01")
+        self.write("references/P000002.yml", ref)
+        self.write("maps/quaternion-squaring/map.yml",
+                   dict(self.fixture.square, complexity_assessment=self.fixture.review))
+        citation = dict(reference="P000002", revision=ref["repository"]["revision"],
+                        path="New.lean", declaration="Proof.new", external=True)
+        self.write("results/R000003.yml", dict(self.result, id="R000003",
+                   evidence=[dict(role="formalization", citation=citation)]))
+
+        # Small stand-in for the reviewed Git delta. Use the real lint cache,
+        # publication state, evidence selection, wire validation and staging.
+        edited = {"M000002", "P000002"}
+        with patch.multiple(logstar, BASE="1"*40, TARGET="2"*40, REFERENCE="P000002",
+                            NEW={"R000003": "M000002"}, EDITED=edited, CHANGED=edited | {"R000003"},
+                            transition=lambda *a: incremental.rules()), \
+                patch.object(lint, "check_record", wraps=lint.check_record) as checks, \
+                patch.object(publication, "passed_targets", side_effect=AssertionError), \
+                patch.object(publication, "release_results", wraps=publication.release_results) as release:
+            _, after = self.publish(2, "--append-only")
+            self.assertCountEqual([c.args[1]["id"] for c in checks.call_args_list], logstar.CHANGED)
+            self.assertEqual([r["id"] for r in release.call_args.args[0]], ["R000003"])
+            self.assertEqual(after["results/R000002.json"], before["results/R000002.json"])
+            self.assertEqual(after["references/P000002.json"]["acceptance"], ref["acceptance"])
+        with patch.object(lint, "check_record", side_effect=AssertionError):
+            self.assertEqual(self.publish(3, "--append-only")[1], after)
+            self.write("references/P000002.yml", dict(ref, title="Unexpected edit"))
+            with self.assertRaisesRegex(ValueError, "Existing entries"):
+                self.publish(4, "--append-only")
+
     def test_existing_entry_edit_or_deletion_fails_before_validation(self):
         from tools import lint
         self.add(2)

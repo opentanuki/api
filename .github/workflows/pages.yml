@@ -170,6 +170,8 @@ jobs:
           repository: opentanuki/database
           ref: ${{ fromJSON(needs.plan.outputs.heads).database }}
           path: database
+          # The logstar migration verifies both sides of the parent diff.
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/checkout@v6
         with:

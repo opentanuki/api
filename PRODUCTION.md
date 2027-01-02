@@ -98,6 +98,15 @@ resolved. The cursor remembers that database revision to avoid repeating the
 comparison. Pure additions still go through the normal append path. The
 generator enforces append-only checks even if the comparison misses an edit.
 
+The reviewed database transition from `b96e051` to `c901494` is handled once
+by `generator/logstar.py`. It matches the signed checkpoint, Git parent, exact
+inventory delta and both parser versions before checking seven new results,
+eight edited citations, five map assessments and one formalization reference.
+The new operator was invalid in old formulas, so their cached bounds remain
+valid. The normal publication verifies all seven result files and their index,
+map and bounds entries before uploading. Both binary queues advance as usual.
+All other edits retain the usual deferral and append-only guards.
+
 The builder supports ABI 3 row-major float32 and float64 kernels with scalar
 fallback and the SIMD backends tested on that runner. The source revision
 comes from the database. The builder withholds inconsistent registrations,

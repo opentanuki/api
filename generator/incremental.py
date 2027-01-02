@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import os
 import subprocess
 
+from . import logstar
 from .common import digest, encode, require
 from .state import State, content, fingerprint
 
@@ -66,8 +67,19 @@ def _prepare(state, batch, previous, inputs, publication, codes, full, append_on
     idents = {key: f"{key[0]}/{key[1]}" if isinstance(key, tuple) else key for key in sources}
     added = {k for k, i in idents.items() if i not in rows or rows[i].src != sources[k]}
     removed = set(rows) - set(idents.values())
-    require(not append_only or (not removed and all(idents[k] not in rows for k in added)),
-            "Edits and removals need a publication without --append-only")
+    migrating = isinstance(batch, logstar.Migration)
+    if migrating:
+        require(append_only and logstar.applies(previous.get("database_revision"), inputs["database_revision"])
+                and state.meta.get("policy") == batch.previous_policy and not removed
+                and added == logstar.CHANGED and added.intersection(rows) == logstar.EDITED,
+                "Incompatible logstar publication checkpoint")
+        # All changed citations are already explicit in the delta. Keep the
+        # reference's new source digest for publication without invalidating
+        # unrelated proof decisions via general reference dependency expansion.
+        added.remove(logstar.REFERENCE)
+    else:
+        require(not append_only or (not removed and all(idents[k] not in rows for k in added)),
+                "Edits and removals need a publication without --append-only")
     stored = state.passed() if usable else {}
     passed, passed_rows = {}, {}
     for key, (kind, _) in batch.sources.items():
@@ -77,11 +89,12 @@ def _prepare(state, batch, previous, inputs, publication, codes, full, append_on
         if key in stored and stored[key][0] == tag:
             passed[key] = stored[key][1]
         else:
+            require(not migrating, "Missing cached verification during logstar migration")
             passed[key] = [list(item) for item in publication.passed_targets(batch.records[key])]
             passed_rows[key] = (tag, passed[key])
     data = {k: state.meta[k] for k in ("inventory", "registry", "withheld") if usable and k in state.meta}
     plan = Append(added, passed, False, False, full=not usable, removed=removed, sources=sources,
-                  policy_same=usable and state.meta.get("policy") == batch.policy, codes=codes,
+                  policy_same=migrating or (usable and state.meta.get("policy") == batch.policy), codes=codes,
                   saved_codes=state.meta.get("codes", {}) if usable else {}, passed_rows=passed_rows,
                   passed_removed=set(stored) - set(passed), append_only=append_only)
     if usable:
@@ -95,6 +108,9 @@ def _prepare(state, batch, previous, inputs, publication, codes, full, append_on
                        and changed.isdisjoint({"kernel", "implementation", "benchmark"}))
         plan.registry_unchanged = plan.registry_append = same_registry
         plan.registry_base = previous["kernels_revision"]
+    if migrating:
+        require(plan.proofs and plan.saved_codes == codes and not passed_rows and not plan.passed_removed,
+                "Unexpected proof or generator change during logstar migration")
     return plan, (state, data), rows
 
 
@@ -106,7 +122,15 @@ def check_response(contract, schema, current, prior):
         if ({k: v for k, v in current.items() if k != "_meta"}
                 == {k: v for k, v in prior.items() if k != "_meta"}):
             return contract.check_metadata(schema, current, prior)
-    if schema in ("performance", "candidates") and prior:
+    if schema == "map" and prior:
+        # Edited assessments still share most result and problem summaries.
+        old = prior["_meta"]
+        meta = dict(current["_meta"])
+        known = {r["id"]: r for r in old["results"]}
+        meta["results"] = [r for r in meta["results"] if r != known.get(r["id"])]
+        meta["problems"] = {k: v for k, v in meta["problems"].items() if v != old["problems"].get(k)}
+        contract.check(schema, dict(current, _meta=meta))
+    elif schema in ("performance", "candidates") and prior:
         field = "measurements" if schema == "performance" else "implementations"
         seen = {encode(row) for row in prior[field]}
         contract.check(schema, dict(current, **{field: [r for r in current[field] if encode(r) not in seen]}))

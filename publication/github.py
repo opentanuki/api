@@ -8,6 +8,7 @@ import subprocess
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from generator import logstar
 from generator.common import decode, encode, inside, pinned, require
 from .publisher import KEY_ID, REPOS
 from .queue import check_limit
@@ -136,6 +137,7 @@ def probe(dest, mode, limit, *, scheduled=False, after=""):
     deferred = None
     if (mode == "update" and limit and deployed and any(old["pending"].values())
             and old["heads"]["database"] != refs["database"]
+            and not logstar.applies(old["heads"]["database"], refs["database"])
             and (old.get("deferred_database") == refs["database"]
                  or needs_migration(old["heads"]["database"], refs["database"]))):
         # Use one coherent, previously signed set of inputs. Never mark newer
